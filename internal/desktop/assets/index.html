@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-appearance="dark" data-theme="foundry">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bivir code</title>
+<style>/*{{STYLES}}*/</style>
+</head>
+<body>
+<div id="app" class="app">
+  <div id="app-bg" class="app-bg" aria-hidden="true"></div>
+  <aside class="sidebar" id="sidebar" aria-label="Чаты и настройки" data-i18n-aria="html.sidebarAria">
+    <div class="sidebar-inner">
+      <div class="side-head">
+        <button class="brand" type="button" data-action="brand" title="О программе" data-i18n-title="html.brandTitle">
+          <span id="brand-glyph"></span>
+          <span class="brand-name">bivir <em>code</em></span>
+        </button>
+        <button class="icon-btn" type="button" data-action="toggle-sidebar" title="Свернуть панель (Ctrl+B)" data-i18n-title="html.collapseTitle" aria-label="Свернуть панель" data-i18n-aria="html.collapseTitle"><span id="ico-collapse"></span></button>
+      </div>
+      <button class="new-chat" type="button" data-action="new-session" title="Новый чат (Ctrl+N)" data-i18n-title="html.newChatTitle">
+        <span id="ico-new"></span><span data-i18n="html.newChat">Новый чат</span>
+      </button>
+      <div class="side-scroll" id="side-scroll">
+        <div class="side-section side-section-projects"><span data-i18n="html.projects">Проекты</span><span class="side-count" id="project-count"></span></div>
+        <div class="project-list" id="project-list" role="list"></div>
+        <button class="project-create" type="button" data-action="project-create-open" title="Создать проект" data-i18n-title="projects.createTitle">
+          <span id="ico-project-new"></span><span data-i18n="projects.create">Создать проект</span>
+        </button>
+        <div class="chats-block" id="chats-block">
+          <div class="side-section"><span data-i18n="html.chats">Чаты</span><span class="side-count" id="session-count"></span></div>
+          <div class="session-list" id="session-list" role="list"></div>
+        </div>
+      </div>
+      <div class="side-foot">
+        <button class="side-link update-link hidden" id="update-btn" type="button" data-action="update-install" title="Установить обновление" aria-live="polite">
+          <span id="ico-update"></span><span id="update-label">Установить обновление</span>
+        </button>
+        <button class="side-link settings-link" type="button" data-action="open-settings" data-tab="providers" title="Настройки (Ctrl+,)" data-i18n-title="html.settingsTitle">
+          <span id="ico-settings-link"></span><span data-i18n="html.settings">Настройки</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-collapsed" type="button" data-action="toggle-sidebar" title="Показать панель (Ctrl+B)" data-i18n-title="html.expandTitle" aria-label="Показать панель" data-i18n-aria="html.expandTitle"><span id="ico-expand"></span></button>
+      <div class="topbar-title">
+        <h1 class="chat-title" id="chat-title" data-i18n="html.chatTitle">Новый чат</h1>
+      </div>
+      <div class="window-controls" data-no-drag>
+        <button class="win-btn" type="button" data-action="win-minimize" title="Свернуть" data-i18n-title="win.minimize" aria-label="Свернуть" data-i18n-aria="win.minimize"><span id="ico-win-min"></span></button>
+        <button class="win-btn" type="button" id="win-toggle-btn" data-action="win-toggle" title="Развернуть" data-i18n-title="win.maximize" aria-label="Развернуть" data-i18n-aria="win.maximize"><span id="ico-win-max"></span></button>
+        <button class="win-btn close" type="button" data-action="win-close" title="Закрыть" data-i18n-title="win.close" aria-label="Закрыть" data-i18n-aria="win.close"><span id="ico-win-close"></span></button>
+      </div>
+    </header>
+
+    <div class="main-body">
+      <div class="chat-col">
+        <section class="chat" id="chat" aria-label="Диалог" data-i18n-aria="html.chatAria">
+          <div class="chat-inner" id="chat-inner"></div>
+          <div class="fab-dock" id="fab-dock" data-no-drag>
+            <button class="fab" id="fab-browser-btn" type="button" data-action="toggle-browser" title="Встроенный браузер: предпросмотр сайта" data-i18n-title="browser.toggleTitle" aria-label="Встроенный браузер" data-i18n-aria="browser.toggleTitle"><span id="ico-fab-browser"></span></button>
+            <button class="fab fab-usage" id="fab-usage-btn" type="button" data-action="toggle-usage-pop" title="Расход токенов" data-i18n-title="usage.title" aria-label="Расход токенов" data-i18n-aria="usage.title"><span id="ico-fab-usage"></span><span class="fab-usage-count" id="fab-usage-count">0</span></button>
+          </div>
+        </section>
+
+        <footer class="composer-wrap">
+          <button class="scroll-down" id="scroll-down" type="button" data-action="scroll-bottom" title="Прокрутить вниз" data-i18n-title="html.scrollBottomTitle" aria-label="Прокрутить вниз" data-i18n-aria="html.scrollBottomTitle"><span id="ico-scroll-down"></span></button>
+          <div class="composer" id="composer">
+            <div class="attach-tray" id="attach-tray"></div>
+            <div class="skill-chips" id="skill-chips"></div>
+            <div class="composer-row">
+              <button class="composer-btn perm-btn" id="perm-btn" type="button" data-action="toggle-perm-pop" title="Режим разрешений" data-i18n-title="perm.btnAria" aria-label="Режим разрешений" data-i18n-aria="perm.btnAria" data-mode="ask" aria-haspopup="dialog"><span id="ico-perm"></span></button>
+              <button class="composer-btn" id="skills-btn" type="button" data-action="toggle-skills-pop" title="Навыки для этого чата" data-i18n-title="html.skillsBtnTitle" aria-label="Навыки" data-i18n-aria="html.skillsBtnTitle"><span id="ico-skills"></span><span class="badge-count hidden" id="skills-count"></span></button>
+              <button class="composer-btn attach-btn" id="attach-btn" type="button" data-action="attach-open" title="Прикрепить файлы или фото" data-i18n-title="composer.attachTitle" aria-label="Прикрепить файлы или фото" data-i18n-aria="composer.attachAria"><span id="ico-attach"></span><span class="badge-count hidden" id="attach-count"></span></button>
+              <input type="file" id="attach-file" class="hidden" multiple accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.json,.jsonl,.csv,.tsv,.xml,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.go,.py,.rb,.rs,.java,.c,.h,.cpp,.hpp,.cs,.php,.swift,.kt,.sh,.bash,.ps1,.bat,.cmd,.sql,.yaml,.yml,.toml,.ini,.cfg,.conf,.log,.env,.vue,.svelte,.svg,.tex,.graphql,.proto">
+              <textarea id="input" rows="1" placeholder="Спросите что-нибудь или попросите изменить код…" data-i18n-ph="html.inputPlaceholder" spellcheck="false" autocomplete="off" aria-label="Сообщение" data-i18n-aria="html.inputAria"></textarea>
+              <button class="composer-btn voice-btn" id="voice-btn" type="button" data-action="voice-toggle" title="Голосовой ввод" data-i18n-title="voice.btnTitle" aria-label="Голосовой ввод" data-i18n-aria="voice.btnAria" aria-pressed="false"><span id="ico-voice"></span></button>
+              <button class="send-btn idle" id="send-btn" type="button" data-action="send" title="Отправить (Enter)" data-i18n-title="html.sendTitle" aria-label="Отправить" data-i18n-aria="html.sendAria"><span id="ico-send"></span></button>
+            </div>
+            <div class="composer-foot">
+              <div class="composer-pickers">
+                <button class="composer-pick" id="composer-folder-btn" type="button" data-action="choose-folder" title="Выбрать папку проекта" data-i18n-title="composer.folderTitle" aria-label="Выбрать папку проекта" data-i18n-aria="composer.folderTitle">
+                  <span class="pick-ico" id="ico-folder-pick"></span><span class="pick-label" id="folder-pick-label">…</span><span class="pick-chev" id="ico-folder-chev"></span>
+                </button>
+                <span class="pick-sep"></span>
+                <button class="composer-pick" id="composer-model-btn" type="button" data-action="open-models" title="Выбрать модель (Ctrl+P)" data-i18n-title="html.modelTitle" aria-label="Выбрать модель" data-i18n-aria="html.modelAria">
+                  <span class="pick-ico" id="ico-model-pick"></span><span class="pick-label" id="model-pick-label">…</span><span class="pick-chev" id="ico-model-chev"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <aside class="browser-pane" id="browser-pane" aria-label="Встроенный браузер" data-i18n-aria="browser.title">
+        <div class="browser-inner">
+          <div class="browser-head">
+            <span class="browser-ico" id="ico-browser-title"></span>
+            <span class="browser-title" data-i18n="browser.title">Встроенный браузер</span>
+            <span class="browser-live" id="browser-live" aria-hidden="true"></span>
+            <span class="browser-spacer"></span>
+            <button class="icon-btn" id="browser-expand-btn" type="button" data-action="browser-expand" title="Развернуть на всю ширину" data-i18n-title="browser.expand" aria-label="Развернуть на всю ширину" data-i18n-aria="browser.expand"><span id="ico-br-expand"></span></button>
+            <button class="icon-btn" type="button" data-action="browser-close" title="Закрыть браузер" data-i18n-title="browser.close" aria-label="Закрыть браузер" data-i18n-aria="browser.close"><span id="ico-br-close"></span></button>
+          </div>
+          <div class="browser-bar">
+            <button class="icon-btn br-nav" id="browser-back-btn" type="button" data-action="browser-back" title="Назад" data-i18n-title="browser.back" aria-label="Назад" data-i18n-aria="browser.back"><span id="ico-br-back"></span></button>
+            <button class="icon-btn br-nav" id="browser-fwd-btn" type="button" data-action="browser-forward" title="Вперёд" data-i18n-title="browser.forward" aria-label="Вперёд" data-i18n-aria="browser.forward"><span id="ico-br-fwd"></span></button>
+            <button class="icon-btn br-nav" id="browser-reload-btn" type="button" data-action="browser-reload" title="Обновить" data-i18n-title="browser.reload" aria-label="Обновить" data-i18n-aria="browser.reload"><span id="ico-br-reload"></span></button>
+            <div class="browser-addr">
+              <span class="browser-addr-ico" id="ico-br-lock"></span>
+              <input id="browser-address" type="text" placeholder="index.html или http://localhost:3000" data-i18n-ph="browser.addressPh" aria-label="Адрес предпросмотра" data-i18n-aria="browser.addressAria" spellcheck="false" autocomplete="off">
+              <button class="browser-go" type="button" data-action="browser-go" title="Открыть адрес" data-i18n-title="browser.go" aria-label="Открыть адрес" data-i18n-aria="browser.go"><span id="ico-br-go"></span></button>
+            </div>
+            <button class="icon-btn br-nav" id="browser-external-btn" type="button" data-action="browser-external" title="Открыть в системном браузере" data-i18n-title="browser.external" aria-label="Открыть в системном браузере" data-i18n-aria="browser.external"><span id="ico-br-external"></span></button>
+          </div>
+          <div class="browser-view" id="browser-view">
+            <div class="browser-loading" id="browser-loading"><span class="browser-spinner"></span><span data-i18n="browser.loading">Загружаю…</span></div>
+            <div class="browser-empty" id="browser-empty">
+              <span class="browser-empty-ico" id="ico-br-empty"></span>
+              <b data-i18n="browser.placeholderTitle">Предпросмотр сайта</b>
+            </div>
+            <iframe id="browser-frame" class="browser-frame" src="data:text/html;charset=utf-8,%3C!doctype%20html%3E%3Chtml%3E%3Cbody%20style%3D%22margin%3A0%3Bbackground%3A%23fff%22%3E%3C%2Fbody%3E%3C%2Fhtml%3E" title="Предпросмотр сайта" data-i18n-title="browser.frameTitle" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock" referrerpolicy="no-referrer"></iframe>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <div id="popover-root"></div>
+  <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+    <div class="drop-card">
+      <span class="drop-ico" id="ico-drop"></span>
+      <b data-i18n="attach.dropTitle">Отпустите, чтобы прикрепить</b>
+      <span class="drop-sub" data-i18n="attach.dropHint">Файлы и фото из Проводника</span>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+</div>
+<script>/*{{SCRIPTS}}*/</script>
+</body>
+</html>

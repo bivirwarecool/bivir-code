@@ -1,0 +1,17 @@
+# Build outputs
+/bivir.exe
+/bivir.exe~
+/bivir-old-*.exe
+/dist/
+
+# Local reference captures and landing drafts
+/site/
+
+# Agent workspace policy (not part of the project)
+/AGENTS.md
+
+# Editors and OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.log
