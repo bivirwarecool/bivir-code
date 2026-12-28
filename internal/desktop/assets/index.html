@@ -8,6 +8,7 @@
 </head>
 <body>
 <div id="app" class="app">
+  <canvas id="app-shader" class="app-bg-shader" aria-hidden="true"></canvas>
   <div id="app-bg" class="app-bg" aria-hidden="true"></div>
   <aside class="sidebar" id="sidebar" aria-label="Чаты и настройки" data-i18n-aria="html.sidebarAria">
     <div class="sidebar-inner">
@@ -137,6 +138,8 @@
       <span class="drop-sub" data-i18n="attach.dropHint">Файлы и фото из Проводника</span>
     </div>
   </div>
+  <div id="pets-layer" class="pets-layer" aria-hidden="true"></div>
+  <canvas id="snow-canvas" class="snow-layer" aria-hidden="true"></canvas>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 </div>

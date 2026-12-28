@@ -325,4 +325,5 @@ function applyTheme(id) {
   }
   root.style.setProperty("--scrim", theme.light ? "rgba(15, 23, 42, 0.34)" : "rgba(2, 5, 8, 0.64)");
   root.style.setProperty("--shadow-rgb", theme.light ? "15, 23, 42" : "0, 0, 0");
+  if (typeof applyThemeHooks === "function") applyThemeHooks(theme);
 }

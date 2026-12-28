@@ -59,6 +59,8 @@ const S = {
   chat: { rendered: null, pinned: true, live: null },
   attach: { items: [], reading: 0 },
   background: { url: "", name: "", file: "", pending: false },
+  shaderStatus: null,
+  shaderError: "",
 };
 
 const openTools = new Set();
@@ -395,6 +397,9 @@ function resetChatViewState(keepAnim) {
 // and replays any events that arrived while the request was in flight.
 function adoptView(raw) {
   const view = makeView(raw);
+  const prevKey = S.cur ? (S.cur.draft ? "__draft" : (S.cur.id || "__none")) : "";
+  const nextKey = view.draft ? "__draft" : (view.id || "__none");
+  const switched = prevKey !== nextKey;
   const prevWs = S.cur && S.cur.workspace ? S.cur.workspace : "";
   const buffered = S.orphan[view.id] || [];
   S.cur = view;
@@ -409,11 +414,19 @@ function adoptView(raw) {
     applyEventToCur(ev, true);
   }
   delete S.orphan[view.id];
-  withMotion(function () {
-    syncTitle();
-    renderAll();
-    refreshOverlaysFromState();
-  });
+  syncTitle();
+  renderAll();
+  refreshOverlaysFromState();
+  // A light fade on the freshly installed transcript; no cross-document
+  // snapshot and no stale scroll position to replay.
+  if (switched && !prefersReducedMotion()) {
+    const inner = document.getElementById("chat-inner");
+    if (inner) {
+      inner.classList.remove("chat-enter");
+      void inner.offsetWidth;
+      inner.classList.add("chat-enter");
+    }
+  }
 }
 
 // mergeSnapshot applies a response for the session that is already open. If
@@ -478,6 +491,9 @@ function handlePush(msg) {
       applyTheme(S.config.theme || "foundry");
       if (S.config.theme === "custom" && bgFileName() && (!S.background.url || S.background.file !== bgFileName())) ensureBackgroundLoaded(false);
       applyBackgroundLayer();
+      applyShaderBackground(false);
+      applySnowLayer();
+      applyPetsLayer();
       if (nextLang !== lang()) {
         applyLanguage(nextLang);
         renderAll();
@@ -1054,6 +1070,47 @@ function projectItemHtml(p, cur) {
   '</div>';
 }
 
+// syncSidebarList patches a sidebar list in place, keyed by item id. Untouched
+// rows keep their DOM nodes, so rebuilding the sidebar (session push, agent
+// event, chat switch) never kills hover, focus, transitions or scroll position
+// while the user is browsing the lists.
+function syncSidebarList(container, items) {
+  if (!container) return;
+  const pool = new Map();
+  for (const ch of Array.from(container.children)) {
+    const key = ch.getAttribute ? (ch.getAttribute("data-side-key") || "") : "";
+    if (key && !pool.has(key)) pool.set(key, ch);
+    else ch.remove();
+  }
+  const nodes = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    let node = pool.get(item.key) || null;
+    if (node) pool.delete(item.key);
+    if (!node || node._bivirSideSig !== item.sig) {
+      const next = nodeFromHtml(item.html);
+      if (!next) { nodes[i] = null; continue; }
+      next.setAttribute("data-side-key", item.key);
+      next._bivirSideSig = item.sig;
+      if (node && node.parentNode === container) node.replaceWith(next);
+      node = next;
+    }
+    nodes[i] = node;
+  }
+  for (const leftover of pool.values()) {
+    if (leftover.parentNode === container) leftover.remove();
+  }
+  let cursor = container.firstElementChild;
+  for (const node of nodes) {
+    if (!node) continue;
+    if (node === cursor) {
+      cursor = cursor.nextElementSibling;
+      continue;
+    }
+    container.insertBefore(node, cursor);
+  }
+}
+
 function renderSidebar() {
   const app = document.getElementById("app");
   if (!app) return;
@@ -1064,6 +1121,8 @@ function renderSidebar() {
   const pcount = document.getElementById("project-count");
   const chatsBlock = document.getElementById("chats-block");
   if (!list) return;
+  const scroller = document.getElementById("side-scroll");
+  const scrollTop = scroller ? scroller.scrollTop : 0;
   const projects = S.projects || [];
   const cur = S.cur;
   // Forget collapsed ids of projects that no longer exist.
@@ -1076,9 +1135,12 @@ function renderSidebar() {
   }
   if (pcount) pcount.textContent = projects.length ? String(projects.length) : "";
   if (plist) {
-    let ph = "";
-    for (const p of projects) ph += projectItemHtml(p, cur);
-    plist.innerHTML = ph;
+    const projectItems = [];
+    for (const p of projects) {
+      const html = projectItemHtml(p, cur);
+      projectItems.push({ key: "p:" + p.id, html: html, sig: html });
+    }
+    syncSidebarList(plist, projectItems);
   }
   const loose = ungroupedChats();
   // With projects present, an empty "Chats" block is hidden so the sidebar
@@ -1087,12 +1149,17 @@ function renderSidebar() {
   if (chatsBlock) chatsBlock.classList.toggle("hidden", !showChats);
   if (count) count.textContent = loose.length ? String(loose.length) : "";
   if (!loose.length) {
-    list.innerHTML = '<div class="session-empty">' + esc(t("sidebar.empty")) + '</div>';
-    return;
+    const emptyHtml = '<div class="session-empty">' + esc(t("sidebar.empty")) + '</div>';
+    syncSidebarList(list, [{ key: "empty", html: emptyHtml, sig: emptyHtml }]);
+  } else {
+    const sessionItems = [];
+    for (const s of loose) {
+      const html = sessionItemHtml(s, cur, false);
+      sessionItems.push({ key: "s:" + s.id, html: html, sig: html });
+    }
+    syncSidebarList(list, sessionItems);
   }
-  let html = "";
-  for (const s of loose) html += sessionItemHtml(s, cur, false);
-  list.innerHTML = html;
+  if (scroller && scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
 }
 
 /* ==========================================================================
@@ -1517,8 +1584,12 @@ function renderChat(opts) {
     let html = "";
     let animStep = 0;
     const nextAnim = function () { return Math.min(animStep++, 9); };
+    // Only messages appended to the session already on screen animate in.
+    // Switching chats or rebuilding a transcript renders it fully visible at
+    // once so nothing lags, flashes or shifts while the user browses.
+    const animateFresh = sameSession;
     for (const b of blocks) {
-      const fresh = b.idx >= prevCount;
+      const fresh = animateFresh && b.idx >= prevCount;
       html += fresh ? withFreshClass(blockHtml(cur, b), nextAnim()) : blockHtml(cur, b);
     }
     html += '<div id="live-block" class="live-block"></div>';
@@ -2440,6 +2511,42 @@ function applyBlur(px) {
   if (S.config) S.config.blur = n;
 }
 
+function activeThemeObj() {
+  return themeById((S.config && S.config.theme) || "foundry");
+}
+
+function applyShaderBackground(force) {
+  if (typeof ShaderFX === "undefined") return { active: false, error: "" };
+  const theme = activeThemeObj();
+  const res = ShaderFX.apply(S.config || {}, theme, !!force) || { active: false, error: "" };
+  const active = !!res.active;
+  document.documentElement.classList.toggle("has-shader", active);
+  S.shaderError = active ? "" : (res.error || "");
+  return res;
+}
+
+function applySnowLayer() {
+  if (typeof SnowFX === "undefined") return;
+  SnowFX.setEnabled(!!(S.config && S.config.snow), activeThemeObj());
+}
+
+function applyPetsLayer() {
+  if (typeof PetsFX === "undefined") return;
+  PetsFX.setEnabled(!!(S.config && S.config.pets !== false), activeThemeObj(), (S.config && S.config.pet) || "clawd");
+}
+
+function applyThemeHooks(theme) {
+  const th = theme || activeThemeObj();
+  if (typeof ShaderFX !== "undefined") ShaderFX.setTheme(th);
+  if (typeof PetsFX !== "undefined") PetsFX.setTheme(th);
+  if (typeof SnowFX !== "undefined") SnowFX.setTheme(th);
+  if (S.config && S.config.shader && typeof ShaderFX !== "undefined" && S.ready) {
+    const res = ShaderFX.apply(S.config, th, false) || { active: false, error: "" };
+    document.documentElement.classList.toggle("has-shader", !!res.active);
+    S.shaderError = res.active ? "" : (res.error || "");
+  }
+}
+
 function bgFileName() {
   return (S.config && S.config.custom_theme && S.config.custom_theme.background_image) || "";
 }
@@ -2503,6 +2610,7 @@ function setTheme(id) {
   S.config.theme = theme.id;
   applyTheme(theme.id);
   applyBackgroundLayer();
+  applyShaderBackground(false);
   if (theme.id === "custom" && bgFileName() && (!S.background.url || S.background.file !== bgFileName())) {
     ensureBackgroundLoaded(false);
   }
@@ -2994,6 +3102,9 @@ async function bootApp() {
     applyBackgroundLayer();
     S.cur = makeView(res.current);
     S.ready = true;
+    applyShaderBackground(true);
+    applySnowLayer();
+    applyPetsLayer();
     syncTitle();
     initOverlays();
     initBrowser();

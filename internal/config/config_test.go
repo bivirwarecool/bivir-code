@@ -432,3 +432,65 @@ func TestBlurAndCustomThemeNormalize(t *testing.T) {
 		t.Fatalf("background fields should survive normalization: %+v", ct)
 	}
 }
+
+func TestAmbienceConfigNormalize(t *testing.T) {
+	// A config written before pets/snow/shaders existed enables pets by default
+	// and selects the Clawd pet.
+	dir := t.TempDir()
+	t.Setenv("BIVIR_HOME", dir)
+	legacy := `{"theme":"foundry","language":"en","opacity":94,"blur":10,"shader":"aurora","shader_code":"void main(){}","providers":{},"custom_theme":{"bg":"#0b0f11"}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy config: %v", err)
+	}
+	s, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cfg := s.Get()
+	if !cfg.PetsEnabled() || cfg.Snow || cfg.Shader != "" || len(cfg.Shaders) != 0 || cfg.Pet != "clawd" {
+		t.Fatalf("unexpected ambience defaults: pets=%v snow=%v shader=%q shaders=%d pet=%q", cfg.PetsEnabled(), cfg.Snow, cfg.Shader, len(cfg.Shaders), cfg.Pet)
+	}
+	if NormalizeShaderName(`C:\shaders\My Cool.frag`) != "My Cool" || NormalizeShaderName("  .glsl ") != "Shader" {
+		t.Fatalf("NormalizeShaderName mismatch: %q / %q", NormalizeShaderName(`C:\shaders\My Cool.frag`), NormalizeShaderName("  .glsl "))
+	}
+	if NormalizeShaderCode("\uFEFFa\r\nb\rc") != "a\nb\nc" {
+		t.Fatal("NormalizeShaderCode mismatch")
+	}
+	petsOff := false
+	if err := s.Update(func(c *Config) {
+		c.Shaders = []ShaderFile{
+			{ID: "s1", Name: "  First.GLSL ", Code: "void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }\r\n"},
+			{ID: "s1", Name: "duplicate", Code: "void main() {}"},
+			{ID: "s2", Name: "empty", Code: "   "},
+			{ID: "s3", Name: "big", Code: strings.Repeat("x", MaxShaderCodeBytes+1)},
+			{ID: "s4", Name: "Second", Code: "void main() {}"},
+		}
+		c.Shader = " s4 "
+		c.Snow = true
+		c.Pets = &petsOff
+		c.Pet = " BIVIR "
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	got := s.Get()
+	if len(got.Shaders) != 2 || got.Shaders[0].ID != "s1" || got.Shaders[0].Name != "First" ||
+		got.Shaders[0].Code != "void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }\n" ||
+		got.Shaders[1].ID != "s4" || got.Shader != "s4" || !got.Snow || got.PetsEnabled() || got.Pet != "bivir" {
+		t.Fatalf("ambience values not normalized: %+v", got)
+	}
+	if err := s.Update(func(c *Config) { c.Shader = "nope" }); err != nil {
+		t.Fatalf("Update invalid shader: %v", err)
+	}
+	if got := s.Get(); got.Shader != "" || len(got.Shaders) != 2 {
+		t.Fatalf("invalid active shader should be cleared, got %q with %d shaders", got.Shader, len(got.Shaders))
+	}
+	if err := s.Update(func(c *Config) { c.Pet = "whale" }); err != nil {
+		t.Fatalf("Update invalid pet: %v", err)
+	}
+	if got := s.Get(); got.Pet != "clawd" {
+		t.Fatalf("invalid pet should fall back to clawd, got %q", got.Pet)
+	}
+	if !IsPetKind("clawd") || !IsPetKind("bivir") || IsPetKind("whale") || IsPetKind("") {
+		t.Fatal("IsPetKind mismatch")
+	}
+}

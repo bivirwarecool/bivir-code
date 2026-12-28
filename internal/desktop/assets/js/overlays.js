@@ -2194,6 +2194,12 @@ function overlayAction(action, el, e) {
       return true;
     }
     case "bg-clear": clearCustomBackground(); return true;
+    case "shader-pick": pickShader(el.getAttribute("data-shader") || ""); return true;
+    case "shader-remove": removeShader(el.getAttribute("data-id") || ""); return true;
+    case "shader-choose": chooseShaderFile(); return true;
+    case "snow-toggle": toggleSnow(); return true;
+    case "pets-toggle": togglePets(); return true;
+    case "pet-pick": pickPet(el.getAttribute("data-pet") || "clawd"); return true;
     case "lang-pick": {
       const next = el.getAttribute("data-lang") || "en";
       setLanguage(next);
@@ -2624,6 +2630,12 @@ function onDocumentChange(e) {
   if (target.id === "bg-file") {
     const file = target.files && target.files[0];
     if (file) uploadBackgroundFile(file);
+    return;
+  }
+  if (target.id === "shader-file") {
+    const file = target.files && target.files[0];
+    target.value = "";
+    if (file) addShaderFile(file);
     return;
   }
   const ppf = target.getAttribute("data-pp-field");

@@ -256,15 +256,20 @@ type appInfo struct {
 }
 
 type uiConfig struct {
-	Theme           string             `json:"theme"`
-	Language        string             `json:"language"`
-	Opacity         int                `json:"opacity"`
-	Blur            int                `json:"blur"`
-	DefaultProvider string             `json:"default_provider"`
-	DefaultModel    string             `json:"default_model"`
-	PermissionMode  string             `json:"permission_mode"`
-	AlwaysAllow     []string           `json:"always_allow"`
-	CustomTheme     config.CustomTheme `json:"custom_theme"`
+	Theme           string              `json:"theme"`
+	Language        string              `json:"language"`
+	Opacity         int                 `json:"opacity"`
+	Blur            int                 `json:"blur"`
+	Shader          string              `json:"shader"`
+	Shaders         []config.ShaderFile `json:"shaders"`
+	Snow            bool                `json:"snow"`
+	Pets            bool                `json:"pets"`
+	Pet             string              `json:"pet"`
+	DefaultProvider string              `json:"default_provider"`
+	DefaultModel    string              `json:"default_model"`
+	PermissionMode  string              `json:"permission_mode"`
+	AlwaysAllow     []string            `json:"always_allow"`
+	CustomTheme     config.CustomTheme  `json:"custom_theme"`
 }
 
 // CurrentView is the active session (or draft) plus its runtime state.
@@ -370,8 +375,11 @@ func baseName(p string) string {
 func (b *Backend) uiConfig() uiConfig {
 	c := b.opt.Cfg.Get()
 	allow := append([]string{}, c.AlwaysAllow...)
+	shaders := make([]config.ShaderFile, len(c.Shaders))
+	copy(shaders, c.Shaders)
 	return uiConfig{
 		Theme: c.Theme, Language: c.Language, Opacity: c.Opacity, Blur: c.Blur,
+		Shader: c.Shader, Shaders: shaders, Snow: c.Snow, Pets: c.PetsEnabled(), Pet: c.Pet,
 		DefaultProvider: c.DefaultProvider, DefaultModel: c.DefaultModel,
 		PermissionMode: c.PermissionMode, AlwaysAllow: allow, CustomTheme: c.CustomTheme,
 	}
@@ -649,6 +657,18 @@ func (b *Backend) Invoke(method string, payload json.RawMessage) (any, error) {
 		return b.rpcSetOpacity(payload)
 	case "config.set_blur":
 		return b.rpcSetBlur(payload)
+	case "config.add_shader":
+		return b.rpcAddShader(payload)
+	case "config.set_shader":
+		return b.rpcSetShader(payload)
+	case "config.remove_shader":
+		return b.rpcRemoveShader(payload)
+	case "config.set_snow":
+		return b.rpcSetSnow(payload)
+	case "config.set_pets":
+		return b.rpcSetPets(payload)
+	case "config.set_pet":
+		return b.rpcSetPet(payload)
 	case "update.check":
 		return b.rpcUpdateCheck(payload)
 	case "update.install":
@@ -1190,6 +1210,154 @@ func (b *Backend) rpcSetBlur(payload json.RawMessage) (any, error) {
 	}
 	if err := b.opt.Cfg.Update(func(c *config.Config) { c.Blur = in.Blur }); err != nil {
 		return nil, fmt.Errorf("не удалось сохранить размытие: %v", err)
+	}
+	return map[string]any{"config": b.uiConfig()}, nil
+}
+
+func (b *Backend) rpcAddShader(payload json.RawMessage) (any, error) {
+	var in struct {
+		Name string `json:"name"`
+		Code string `json:"code"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	code := config.NormalizeShaderCode(in.Code)
+	if strings.TrimSpace(code) == "" {
+		return nil, errors.New("файл шейдера пустой")
+	}
+	if len(code) > config.MaxShaderCodeBytes {
+		return nil, errors.New("файл шейдера слишком большой (максимум 20 КБ)")
+	}
+	cfg := b.opt.Cfg.Get()
+	if len(cfg.Shaders) >= config.MaxShaderFiles {
+		return nil, fmt.Errorf("слишком много шейдеров (максимум %d)", config.MaxShaderFiles)
+	}
+	used := make(map[string]bool, len(cfg.Shaders))
+	for _, sf := range cfg.Shaders {
+		used[sf.ID] = true
+	}
+	base := time.Now().UnixNano()
+	id := fmt.Sprintf("shader-%x", base)
+	for n := 1; used[id]; n++ {
+		id = fmt.Sprintf("shader-%x-%d", base, n)
+	}
+	file := config.ShaderFile{ID: id, Name: config.NormalizeShaderName(in.Name), Code: code}
+	if err := b.opt.Cfg.Update(func(c *config.Config) {
+		c.Shaders = append(c.Shaders, file)
+		c.Shader = file.ID
+	}); err != nil {
+		return nil, fmt.Errorf("не удалось сохранить шейдер: %v", err)
+	}
+	return map[string]any{"config": b.uiConfig(), "shader": file}, nil
+}
+
+func (b *Backend) rpcSetShader(payload json.RawMessage) (any, error) {
+	var in struct {
+		Shader string `json:"shader"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(in.Shader)
+	if id != "" {
+		found := false
+		for _, sf := range b.opt.Cfg.Get().Shaders {
+			if sf.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("неизвестный шейдер %q", in.Shader)
+		}
+	}
+	if err := b.opt.Cfg.Update(func(c *config.Config) { c.Shader = id }); err != nil {
+		return nil, fmt.Errorf("не удалось сохранить шейдер: %v", err)
+	}
+	return map[string]any{"config": b.uiConfig()}, nil
+}
+
+func (b *Backend) rpcRemoveShader(payload json.RawMessage) (any, error) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(in.ID)
+	if id == "" {
+		return nil, errors.New("шейдер не найден")
+	}
+	found := false
+	err := b.opt.Cfg.Update(func(c *config.Config) {
+		out := c.Shaders[:0]
+		for _, sf := range c.Shaders {
+			if sf.ID == id {
+				found = true
+				continue
+			}
+			out = append(out, sf)
+		}
+		if !found {
+			return
+		}
+		c.Shaders = out
+		if c.Shader == id {
+			c.Shader = ""
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("не удалось сохранить шейдер: %v", err)
+	}
+	if !found {
+		return nil, errors.New("шейдер не найден")
+	}
+	return map[string]any{"config": b.uiConfig()}, nil
+}
+
+func (b *Backend) rpcSetSnow(payload json.RawMessage) (any, error) {
+	var in struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	if err := b.opt.Cfg.Update(func(c *config.Config) { c.Snow = in.Enabled }); err != nil {
+		return nil, fmt.Errorf("не удалось сохранить настройку снега: %v", err)
+	}
+	return map[string]any{"config": b.uiConfig()}, nil
+}
+
+func (b *Backend) rpcSetPets(payload json.RawMessage) (any, error) {
+	var in struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	if err := b.opt.Cfg.Update(func(c *config.Config) {
+		enabled := in.Enabled
+		c.Pets = &enabled
+	}); err != nil {
+		return nil, fmt.Errorf("не удалось сохранить настройку питомцев: %v", err)
+	}
+	return map[string]any{"config": b.uiConfig()}, nil
+}
+
+func (b *Backend) rpcSetPet(payload json.RawMessage) (any, error) {
+	var in struct {
+		Pet string `json:"pet"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	pet := strings.ToLower(strings.TrimSpace(in.Pet))
+	if !config.IsPetKind(pet) {
+		return nil, fmt.Errorf("неизвестный питомец %q", in.Pet)
+	}
+	if err := b.opt.Cfg.Update(func(c *config.Config) { c.Pet = pet }); err != nil {
+		return nil, fmt.Errorf("не удалось сохранить питомца: %v", err)
 	}
 	return map[string]any{"config": b.uiConfig()}, nil
 }

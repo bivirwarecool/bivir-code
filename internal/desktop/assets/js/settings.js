@@ -140,7 +140,11 @@ function renderSettingsBody(full) {
   if (full) { renderBaseModals(); return; }
   const body = document.getElementById("settings-body");
   if (!body) { renderBaseModals(); return; }
+  const prevPane = body.querySelector(".settings-pane");
+  const scrollTop = prevPane ? prevPane.scrollTop : 0;
   body.innerHTML = settingsPaneHtml();
+  const nextPane = body.querySelector(".settings-pane");
+  if (nextPane && scrollTop) nextPane.scrollTop = scrollTop;
   const tabs = document.querySelectorAll(".settings-tab");
   for (const el of tabs) {
     const active = el.getAttribute("data-tab") === ui.settings.tab;
@@ -1031,10 +1035,247 @@ function appearancePaneHtml() {
         '<div class="opacity-scale"><span>1 px</span><span>30 px</span></div>' +
       '</div>' +
     '</div>' +
+    '<div class="fx-toggles">' +
+      appearanceToggleHtml("snow", !!S.config.snow, "snowflake", t("appearance.snowLabel"), t("appearance.snowDesc")) +
+      appearanceToggleHtml("pets", S.config.pets !== false, "paw", t("appearance.petsLabel"), t("appearance.petsDesc")) +
+    '</div>' +
+    petPickerHtml() +
     '<h4 class="settings-section-title" style="margin-top:20px">' + esc(t("appearance.themeTitle")) + '</h4>' +
     '<div class="theme-grid">' + cards + '</div>' +
     editor +
+    '<h4 class="settings-section-title" style="margin-top:20px">' + esc(t("appearance.shaderTitle")) + '</h4>' +
+    '<p class="shader-section-hint">' + esc(t("shader.sectionHint")) + '</p>' +
+    shaderTilesHtml() +
+    shaderAddHtml() +
   '</div>';
+}
+
+function appearanceToggleHtml(key, on, ico, label, desc) {
+  return '<button class="fx-toggle' + (on ? " on" : "") + '" type="button" role="switch" aria-checked="' + (on ? "true" : "false") + '" data-action="' + key + '-toggle">' +
+    '<span class="fx-toggle-ico">' + icon(ico, 17) + '</span>' +
+    '<span class="fx-toggle-text"><b>' + esc(label) + '</b><small>' + esc(desc) + '</small></span>' +
+    '<span class="fx-switch" aria-hidden="true"><span class="fx-knob"></span></span>' +
+  '</button>';
+}
+
+const PET_CHOICES = [
+  { id: "clawd", nameKey: "pet.clawd", descKey: "pet.clawdDesc" },
+  { id: "bivir", nameKey: "pet.bivir", descKey: "pet.bivirDesc" },
+];
+
+function currentPetKind() {
+  return normalizePetKind(S.config && S.config.pet);
+}
+
+function petPickerHtml() {
+  if (!S.config || S.config.pets === false) return "";
+  const cur = currentPetKind();
+  let cards = "";
+  for (const p of PET_CHOICES) {
+    const active = cur === p.id;
+    cards += '<button class="pet-choice' + (active ? " active" : "") + '" type="button" data-action="pet-pick" data-pet="' + p.id + '" aria-pressed="' + (active ? "true" : "false") + '">' +
+      '<span class="pet-choice-art">' + petSvg(p.id) + '</span>' +
+      '<span class="pet-choice-text"><b>' + esc(t(p.nameKey)) + '</b><small>' + esc(t(p.descKey)) + '</small></span>' +
+      (active ? '<span class="pet-choice-check">' + icon("check", 12) + '</span>' : '') +
+    '</button>';
+  }
+  return '<div class="pet-picker">' +
+    '<div class="pet-picker-head"><b>' + esc(t("pet.pickTitle")) + '</b><span>' + esc(t("pet.pickHint")) + '</span></div>' +
+    '<div class="pet-picker-grid">' + cards + '</div>' +
+  '</div>';
+}
+
+async function pickPet(kind) {
+  if (!S.config) return;
+  const pet = normalizePetKind(kind);
+  const prev = currentPetKind();
+  if (prev === pet) return;
+  S.config.pet = pet;
+  applyPetsLayer();
+  renderSettingsBody(false);
+  focusEl('.pet-choice[data-pet="' + pet + '"]');
+  try {
+    const res = await Bivir.call("config.set_pet", { pet: pet });
+    if (res && res.config) S.config = res.config;
+    applyPetsLayer();
+  } catch (err) {
+    S.config.pet = prev;
+    applyPetsLayer();
+    renderSettingsBody(false);
+    toast(localizeError(cleanErr(err)), "err");
+  }
+}
+
+function shaderTilesHtml() {
+  const current = shaderActiveId(S.config);
+  const list = shaderList(S.config);
+  let html = '<button class="shader-tile shader-tile-none' + (!current ? " active" : "") + '" type="button" data-action="shader-pick" data-shader="" aria-pressed="' + (!current ? "true" : "false") + '" title="' + esc(t("shader.pickAria", { name: t("shader.none") })) + '">' +
+    '<span class="shader-thumb shader-thumb-none">' + icon("ban", 18) + '</span>' +
+    '<span class="shader-tile-name">' + esc(t("shader.none")) + '</span>' +
+    (!current ? '<span class="shader-tile-check">' + icon("check", 12) + '</span>' : '') +
+  '</button>';
+  for (const sf of list) {
+    const id = String(sf.id || "");
+    const active = current === id;
+    const name = sf.name || t("shader.fileFallback");
+    html += '<div class="shader-tile-wrap">' +
+      '<button class="shader-tile' + (active ? " active" : "") + '" type="button" data-action="shader-pick" data-shader="' + esc(id) + '" aria-pressed="' + (active ? "true" : "false") + '" title="' + esc(t("shader.pickAria", { name: name })) + '">' +
+        '<span class="shader-thumb shader-thumb-file"><span class="shader-thumb-code">GLSL</span></span>' +
+        '<span class="shader-tile-name">' + esc(name) + '</span>' +
+        (active ? '<span class="shader-tile-check">' + icon("check", 12) + '</span>' : '') +
+      '</button>' +
+      '<button class="shader-tile-remove" type="button" data-action="shader-remove" data-id="' + esc(id) + '" title="' + esc(t("shader.remove")) + '" aria-label="' + esc(t("shader.remove")) + '">' + icon("x", 11) + '</button>' +
+    '</div>';
+  }
+  return '<div class="shader-grid">' + html + '</div>';
+}
+
+function shaderAddHtml() {
+  const st = S.shaderStatus || (S.shaderError ? { kind: "err", text: t("shader.compileFailed", { error: S.shaderError }) } : null);
+  return '<div class="shader-add">' +
+    '<button class="btn small primary-soft" type="button" data-action="shader-choose">' + icon("upload", 13) + esc(t("shader.addFile")) + '</button>' +
+    '<input type="file" id="shader-file" class="hidden" accept=".glsl,.frag,.fs,.shader,.txt,text/plain">' +
+  '</div>' +
+  '<p class="shader-hint shader-add-hint">' + esc(t("shader.addHint")) + '</p>' +
+  '<div class="shader-status' + (st ? " " + st.kind : "") + '" id="shader-status">' + esc(st ? st.text : "") + '</div>';
+}
+
+function setShaderStatus(kind, text) {
+  S.shaderStatus = text ? { kind: kind || "ok", text: text } : null;
+  const el = document.getElementById("shader-status");
+  if (!el) return;
+  el.className = "shader-status" + (text ? " " + (kind || "ok") : "");
+  el.textContent = text || "";
+}
+
+function shaderFileTooBig(code) {
+  if (typeof TextEncoder !== "undefined") {
+    try { return new TextEncoder().encode(code).length > 20000; } catch (_) { /* ignore */ }
+  }
+  return code.length > 20000;
+}
+
+function chooseShaderFile() {
+  const input = document.getElementById("shader-file");
+  if (input) input.click();
+}
+
+function readShaderFile(file) {
+  return new Promise(function (resolve, reject) {
+    try {
+      const reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || "")); };
+      reader.onerror = function () { reject(new Error(t("shader.readFailed"))); };
+      reader.readAsText(file);
+    } catch (err) { reject(err); }
+  });
+}
+
+async function addShaderFile(file) {
+  if (!file) return;
+  try {
+    const code = await readShaderFile(file);
+    if (!code.trim()) {
+      setShaderStatus("err", t("shader.fileEmpty"));
+      toast(t("shader.fileEmpty"), "err");
+      return;
+    }
+    if (shaderFileTooBig(code)) {
+      setShaderStatus("err", t("shader.tooBig"));
+      toast(t("shader.tooBig"), "err");
+      return;
+    }
+    const check = ShaderFX.compileOnly(code);
+    if (!check.ok) {
+      const msg = t("shader.compileFailed", { error: check.error });
+      setShaderStatus("err", msg);
+      toast(msg, "err");
+      return;
+    }
+    const res = await Bivir.call("config.add_shader", { name: file.name || "shader.glsl", code: code });
+    if (res && res.config) S.config = res.config;
+    S.shaderStatus = { kind: "ok", text: t("shader.applied") };
+    const applied = applyShaderBackground(true);
+    if (applied && applied.error) {
+      S.shaderStatus = { kind: "err", text: t("shader.compileFailed", { error: applied.error }) };
+    }
+    renderSettingsBody(false);
+    toast(t("shader.applied"), "ok", 1800);
+  } catch (err) {
+    const msg = localizeError(cleanErr(err));
+    setShaderStatus("err", msg);
+    toast(msg, "err");
+  }
+}
+
+async function pickShader(id) {
+  const shader = String(id || "");
+  try {
+    const res = await Bivir.call("config.set_shader", { shader: shader });
+    if (res && res.config) S.config = res.config;
+    S.shaderStatus = null;
+    const applied = applyShaderBackground(true);
+    if (shader && applied && applied.error) {
+      S.shaderStatus = { kind: "err", text: t("shader.compileFailed", { error: applied.error }) };
+    }
+    renderSettingsBody(false);
+    if (shader && applied && !applied.error) toast(t("shader.applied"), "ok", 1800);
+  } catch (err) {
+    toast(localizeError(cleanErr(err)), "err");
+    renderSettingsBody(false);
+  }
+}
+
+async function removeShader(id) {
+  if (!id) return;
+  try {
+    const res = await Bivir.call("config.remove_shader", { id: id });
+    if (res && res.config) S.config = res.config;
+    S.shaderStatus = null;
+    applyShaderBackground(true);
+    renderSettingsBody(false);
+  } catch (err) {
+    toast(localizeError(cleanErr(err)), "err");
+    renderSettingsBody(false);
+  }
+}
+
+async function toggleSnow() {
+  if (!S.config) return;
+  const next = !S.config.snow;
+  S.config.snow = next;
+  applySnowLayer();
+  renderSettingsBody(false);
+  focusEl('.fx-toggle[data-action="snow-toggle"]');
+  try {
+    const res = await Bivir.call("config.set_snow", { enabled: next });
+    if (res && res.config) S.config = res.config;
+    applySnowLayer();
+  } catch (err) {
+    S.config.snow = !next;
+    applySnowLayer();
+    renderSettingsBody(false);
+    toast(localizeError(cleanErr(err)), "err");
+  }
+}
+
+async function togglePets() {
+  if (!S.config) return;
+  const next = !(S.config.pets !== false);
+  S.config.pets = next;
+  applyPetsLayer();
+  renderSettingsBody(false);
+  focusEl('.fx-toggle[data-action="pets-toggle"]');
+  try {
+    const res = await Bivir.call("config.set_pets", { enabled: next });
+    if (res && res.config) S.config = res.config;
+    applyPetsLayer();
+  } catch (err) {
+    S.config.pets = !next;
+    applyPetsLayer();
+    renderSettingsBody(false);
+    toast(localizeError(cleanErr(err)), "err");
+  }
 }
 
 /* ==========================================================================

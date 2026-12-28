@@ -42,12 +42,67 @@ func DefaultCustomTheme() CustomTheme {
 	}
 }
 
+// ShaderFile is a user-supplied GLSL background shader loaded from a file.
+type ShaderFile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Code string `json:"code"`
+}
+
+// MaxShaderCodeBytes bounds each GLSL source kept in the config.
+const MaxShaderCodeBytes = 20000
+
+// MaxShaderFiles bounds the user shader library.
+const MaxShaderFiles = 32
+
+// NormalizeShaderCode canonicalises line endings and strips a leading BOM.
+func NormalizeShaderCode(code string) string {
+	code = strings.TrimPrefix(code, "\uFEFF")
+	code = strings.ReplaceAll(code, "\r\n", "\n")
+	return strings.ReplaceAll(code, "\r", "\n")
+}
+
+// NormalizeShaderName derives a short display name from a file name.
+func NormalizeShaderName(raw string) string {
+	name := strings.TrimSpace(raw)
+	name = strings.ReplaceAll(name, "\\", "/")
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	lower := strings.ToLower(name)
+	for _, ext := range []string{".glsl", ".frag", ".fs", ".shader", ".txt"} {
+		if strings.HasSuffix(lower, ext) {
+			name = name[:len(name)-len(ext)]
+			break
+		}
+	}
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		name = "Shader"
+	}
+	if r := []rune(name); len(r) > 48 {
+		name = strings.TrimSpace(string(r[:48]))
+	}
+	return name
+}
+
+// Pet kinds selectable as the single desktop pet.
+var petKinds = map[string]bool{"clawd": true, "bivir": true}
+
+// IsPetKind reports whether kind is a supported desktop pet.
+func IsPetKind(kind string) bool { return petKinds[kind] }
+
 // Config is the on-disk settings document.
 type Config struct {
 	Theme            string                    `json:"theme"`
 	Language         string                    `json:"language,omitempty"` // ru | en
 	Opacity          int                       `json:"opacity,omitempty"`  // window opacity percent, 55..100
 	Blur             int                       `json:"blur,omitempty"`     // glass/background blur in px, 1..30
+	Shader           string                    `json:"shader,omitempty"`   // active ShaderFile id, empty = none
+	Shaders          []ShaderFile              `json:"shaders,omitempty"`  // user shader library
+	Snow             bool                      `json:"snow,omitempty"`
+	Pets             *bool                     `json:"pets,omitempty"` // nil = enabled (default)
+	Pet              string                    `json:"pet,omitempty"`  // clawd | bivir
 	DefaultProvider  string                    `json:"default_provider"`
 	DefaultModel     string                    `json:"default_model"`
 	PermissionMode   string                    `json:"permission_mode"` // ask | auto | readonly
@@ -59,6 +114,9 @@ type Config struct {
 	Providers        map[string]ProviderConfig `json:"providers"`
 	CustomTheme      CustomTheme               `json:"custom_theme"`
 }
+
+// PetsEnabled reports whether the desktop pets are enabled (the default).
+func (c Config) PetsEnabled() bool { return c.Pets == nil || *c.Pets }
 
 // SupportedLanguages lists the interface locales bundled with the frontend.
 var SupportedLanguages = map[string]bool{
@@ -73,11 +131,14 @@ func IsLanguage(code string) bool { return SupportedLanguages[code] }
 // Defaults returns a fresh config for first-run users. The interface language
 // defaults to English; an explicitly saved language is always preserved.
 func Defaults() Config {
+	pets := true
 	return Config{
 		Theme:           "foundry",
 		Language:        "en",
 		Opacity:         94,
 		Blur:            10,
+		Pets:            &pets,
+		Pet:             "clawd",
 		DefaultProvider: "",
 		DefaultModel:    "",
 		PermissionMode:  "ask",
@@ -91,11 +152,16 @@ func (c Config) clone() Config {
 	out := c
 	out.AlwaysAllow = append([]string(nil), c.AlwaysAllow...)
 	out.ActiveJailbreaks = append([]string(nil), c.ActiveJailbreaks...)
+	out.Shaders = append([]ShaderFile(nil), c.Shaders...)
 	out.Providers = make(map[string]ProviderConfig, len(c.Providers))
 	for k, v := range c.Providers {
 		v.Models = append([]string(nil), v.Models...)
 		v.APIKeys = append([]string(nil), v.APIKeys...)
 		out.Providers[k] = v
+	}
+	if c.Pets != nil {
+		pets := *c.Pets
+		out.Pets = &pets
 	}
 	return out
 }
@@ -265,6 +331,37 @@ func (s *Store) normalize() {
 	}
 	if s.cfg.Blur < 1 || s.cfg.Blur > 30 {
 		s.cfg.Blur = d.Blur
+	}
+	shaders := make([]ShaderFile, 0, len(s.cfg.Shaders))
+	seenShaders := map[string]bool{}
+	for _, sf := range s.cfg.Shaders {
+		id := strings.TrimSpace(sf.ID)
+		code := NormalizeShaderCode(sf.Code)
+		if id == "" || seenShaders[id] || strings.TrimSpace(code) == "" || len(code) > MaxShaderCodeBytes {
+			continue
+		}
+		shaders = append(shaders, ShaderFile{ID: id, Name: NormalizeShaderName(sf.Name), Code: code})
+		seenShaders[id] = true
+		if len(shaders) >= MaxShaderFiles {
+			break
+		}
+	}
+	if len(shaders) == 0 {
+		s.cfg.Shaders = nil
+	} else {
+		s.cfg.Shaders = shaders
+	}
+	s.cfg.Shader = strings.TrimSpace(s.cfg.Shader)
+	if s.cfg.Shader != "" && !seenShaders[s.cfg.Shader] {
+		s.cfg.Shader = ""
+	}
+	if s.cfg.Pets == nil {
+		pets := true
+		s.cfg.Pets = &pets
+	}
+	s.cfg.Pet = strings.ToLower(strings.TrimSpace(s.cfg.Pet))
+	if !IsPetKind(s.cfg.Pet) {
+		s.cfg.Pet = d.Pet
 	}
 	ct := &s.cfg.CustomTheme
 	def := d.CustomTheme
