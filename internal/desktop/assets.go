@@ -33,7 +33,6 @@ var (
 		"js/overlays.js",
 		"js/settings.js",
 		"js/browser.js",
-		"js/shaders.js",
 		"js/pets.js",
 		"js/snow.js",
 		"js/app.js",

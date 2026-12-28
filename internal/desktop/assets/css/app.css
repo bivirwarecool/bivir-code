@@ -2063,6 +2063,14 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
   transform: scale(1.03);
 }
 .app-bg.show { opacity: 1; }
+.app-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .app > .sidebar, .app > .main { position: relative; z-index: 1; }
 html.has-bg body, html.has-bg .app { background: transparent; }
 html.has-bg .main { background: transparent; }
@@ -2198,6 +2206,7 @@ html.has-bg .code-block { background: color-mix(in srgb, var(--code-bg) 72%, tra
   overflow: hidden;
 }
 .bg-preview.show { border-style: solid; }
+.bg-preview-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bg-preview-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; text-align: center; color: var(--faint); font-size: 11.5px; line-height: 1.35; }
 .bg-preview-empty .ic { color: var(--muted); }
 .bg-info { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
@@ -2239,6 +2248,12 @@ html.has-bg .code-block { background: color-mix(in srgb, var(--code-bg) 72%, tra
 .folder-side-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 9px; padding: 12px 14px 10px; }
 .folder-bar { flex: none; display: flex; align-items: center; gap: 7px; }
+.folder-new { flex: none; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.folder-new-btn { flex: none; }
+.folder-new-form { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.folder-new-input { flex: 1; min-width: 0; height: 32px; font-size: 12.5px; }
+.folder-new-cancel { flex: none; padding-inline: 8px; }
+.folder-new-error { margin: 0; }
 .folder-path-wrap {
   flex: 1;
   min-width: 0;
@@ -3194,128 +3209,6 @@ html.win-maximized .win-resize { display: none; }
 .about-update-row .about-val { text-align: right; }
 [dir="rtl"] .about-update-row .about-val { text-align: left; }
 
-/* ==========================================================================
-   GLSL shader backgrounds
-   ========================================================================== */
-
-.app-bg-shader {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  z-index: 0;
-  display: block;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity .5s ease;
-}
-.app-bg-shader.show { opacity: 1; }
-html.has-shader body, html.has-shader .app { background: transparent; }
-html.has-shader .main { background: transparent; }
-html.has-shader .app-bg { display: none; }
-html.has-shader .sidebar {
-  background: color-mix(in srgb, var(--panel) 56%, transparent);
-  backdrop-filter: blur(calc(var(--ui-blur, 10px) * .8)) saturate(1.18);
-  -webkit-backdrop-filter: blur(calc(var(--ui-blur, 10px) * .8)) saturate(1.18);
-}
-html.has-shader .topbar {
-  background: color-mix(in srgb, var(--bg) 36%, transparent);
-  backdrop-filter: blur(calc(var(--ui-blur, 10px) * .75)) saturate(1.15);
-  -webkit-backdrop-filter: blur(calc(var(--ui-blur, 10px) * .75)) saturate(1.15);
-}
-html.has-shader .composer {
-  background: color-mix(in srgb, var(--panel2) 62%, transparent);
-  backdrop-filter: blur(calc(var(--ui-blur, 10px) * .85)) saturate(1.18);
-  -webkit-backdrop-filter: blur(calc(var(--ui-blur, 10px) * .85)) saturate(1.18);
-}
-html.has-shader .tool { background: color-mix(in srgb, var(--panel) 50%, transparent); }
-html.has-shader .msg.user .bubble { background: color-mix(in srgb, var(--user-bubble) 64%, transparent); }
-html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%, transparent); }
-[data-appearance="light"].has-shader .sidebar { background: color-mix(in srgb, var(--panel) 72%, transparent); }
-[data-appearance="light"].has-shader .topbar { background: color-mix(in srgb, var(--bg) 56%, transparent); }
-[data-appearance="light"].has-shader .composer { background: color-mix(in srgb, var(--panel2) 74%, transparent); }
-
-/* Shader library: "none" tile + user shader files + add-from-file row */
-.shader-section-hint { margin: -4px 0 10px; font-size: 12px; line-height: 1.5; color: var(--muted); }
-.shader-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.shader-tile-wrap { position: relative; display: flex; min-width: 0; }
-.shader-tile-wrap .shader-tile { flex: 1; min-width: 0; }
-.shader-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  padding: 7px;
-  border-radius: 11px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 46%, transparent);
-  text-align: center;
-  transition: border-color .18s var(--ease), background .18s var(--ease), transform .16s var(--ease), box-shadow .2s var(--ease);
-}
-.shader-tile:hover { border-color: var(--line-strong); transform: translateY(-1px); background: color-mix(in srgb, var(--panel2) 65%, transparent); }
-.shader-tile:active { transform: scale(.98); }
-.shader-tile.active { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
-.shader-thumb { display: block; width: 100%; height: 46px; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; }
-.shader-thumb-none { display: grid; place-items: center; color: var(--faint); background: color-mix(in srgb, var(--code-bg) 65%, transparent); }
-.shader-thumb-file {
-  display: grid;
-  place-items: center;
-  background:
-    linear-gradient(120deg, rgba(255, 255, 255, .18), transparent 55%),
-    conic-gradient(from 210deg at 50% 50%, #2563eb, #14b8a6, #eab308, #ef4444, #a855f7, #2563eb);
-}
-.shader-thumb-code {
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: .05em;
-  color: #fff;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, .55);
-}
-.shader-tile-name { font-size: 11.5px; font-weight: 600; line-height: 1.3; color: var(--text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shader-tile.active .shader-tile-name { color: var(--text); }
-.shader-tile-check {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-  box-shadow: 0 2px 6px rgb(var(--shadow-rgb) / .35);
-}
-.shader-tile-remove {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  color: var(--muted);
-  opacity: 0;
-  transition: opacity .15s ease, color .15s ease, border-color .15s ease, background .15s ease;
-}
-.shader-tile-wrap:hover .shader-tile-remove,
-.shader-tile-remove:focus-visible { opacity: 1; }
-.shader-tile-remove:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 14%, var(--bg)); }
-@media (hover: none) { .shader-tile-remove { opacity: 1; } }
-[dir="rtl"] .shader-tile-check { right: auto; left: 4px; }
-[dir="rtl"] .shader-tile-remove { left: auto; right: 4px; }
-
-.shader-add { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.shader-hint { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
-.shader-status { min-height: 16px; margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
-.shader-status.ok { color: var(--ok); }
-.shader-status.err { color: var(--danger); }
-
 /* Snow & pets toggles */
 .fx-toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .fx-toggle {
@@ -3424,8 +3317,8 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
 .pet-choice[data-pet="bivir"] .pet-choice-art .pet-tail { transform-origin: 100% 30%; }
 .pet-choice[data-pet="bivir"] .pet-choice-art .pet-tail { animation: pet-tail-idle 2.4s ease-in-out infinite; }
 .pet-choice:hover .pet-choice-art .pet-body-wrap { animation: pet-breathe .8s ease-in-out infinite; }
-.pet-choice[data-pet="clawd"]:hover .pet-choice-art .pet-tail-l,
-.pet-choice[data-pet="clawd"]:hover .pet-choice-art .pet-tail-r { animation: pet-claw-wave .3s ease-in-out infinite alternate; }
+.pet-choice[data-pet="claude"]:hover .pet-choice-art .pet-tail-l,
+.pet-choice[data-pet="claude"]:hover .pet-choice-art .pet-tail-r { animation: pet-claude-wave .3s ease-in-out infinite alternate; }
 .pet-choice[data-pet="bivir"]:hover .pet-choice-art .pet-tail { animation: pet-tail .38s ease-in-out infinite alternate; }
 .pet-choice[data-pet="bivir"]:hover .pet-choice-art .pet-arm-l { animation: pet-arm-a .4s ease-in-out infinite alternate; }
 .pet-choice[data-pet="bivir"]:hover .pet-choice-art .pet-arm-r { animation: pet-arm-b .4s ease-in-out infinite alternate; }
@@ -3449,11 +3342,9 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
 [dir="rtl"] .pet-choice-check { right: auto; left: 6px; }
 
 @media (max-width: 860px) {
-  .shader-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .fx-toggles { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
-  .shader-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pet-picker-grid { grid-template-columns: 1fr; }
 }
 
@@ -3528,8 +3419,8 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
 .pet-body-wrap { transform-origin: 50% 100%; }
 .pet-feet { transform-origin: 50% 50%; }
 .pet:not(.happy):not(.sleep):not(.hop) .pet-body-wrap { animation: pet-breathe 3.1s ease-in-out infinite; }
-.pet[data-kind="clawd"] .pet-tail-l { transform-origin: 100% 50%; }
-.pet[data-kind="clawd"] .pet-tail-r { transform-origin: 0% 50%; }
+.pet[data-kind="claude"] .pet-tail-l { transform-origin: 100% 50%; }
+.pet[data-kind="claude"] .pet-tail-r { transform-origin: 0% 50%; }
 .pet[data-kind="bivir"] .pet-tail { transform-origin: 100% 28%; }
 .pet[data-kind="bivir"] .pet-arm-l { transform-origin: 80% 12%; }
 .pet[data-kind="bivir"] .pet-arm-r { transform-origin: 20% 12%; }
@@ -3539,8 +3430,8 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
 /* Walking: little bobbing steps, alternating feet / claws / arms and tail sway */
 .pet.walking .pet-feet-a { animation: pet-step-a .36s ease-in-out infinite alternate; }
 .pet.walking .pet-feet-b { animation: pet-step-b .36s ease-in-out infinite alternate; }
-.pet[data-kind="clawd"].walking .pet-tail-l { animation: pet-claw-a .36s ease-in-out infinite alternate; }
-.pet[data-kind="clawd"].walking .pet-tail-r { animation: pet-claw-b .36s ease-in-out infinite alternate; }
+.pet[data-kind="claude"].walking .pet-tail-l { animation: pet-claude-a .36s ease-in-out infinite alternate; }
+.pet[data-kind="claude"].walking .pet-tail-r { animation: pet-claude-b .36s ease-in-out infinite alternate; }
 .pet[data-kind="bivir"].walking .pet-tail { animation: pet-tail-walk .62s ease-in-out infinite alternate; }
 .pet[data-kind="bivir"].walking .pet-arm-l { animation: pet-arm-a .36s ease-in-out infinite alternate; }
 .pet[data-kind="bivir"].walking .pet-arm-r { animation: pet-arm-b .36s ease-in-out infinite alternate; }
@@ -3553,8 +3444,8 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
 .pet.hovered .pet-tail { animation: pet-tail .32s ease-in-out infinite alternate; }
 .pet.hovered .pet-feet-a { animation: pet-step-a .32s ease-in-out infinite alternate; }
 .pet.hovered .pet-feet-b { animation: pet-step-b .32s ease-in-out infinite alternate; }
-.pet[data-kind="clawd"].hovered .pet-tail-l { animation: pet-claw-wave .3s ease-in-out infinite alternate; }
-.pet[data-kind="clawd"].hovered .pet-tail-r { animation: pet-claw-wave .3s ease-in-out infinite alternate-reverse; }
+.pet[data-kind="claude"].hovered .pet-tail-l { animation: pet-claude-wave .3s ease-in-out infinite alternate; }
+.pet[data-kind="claude"].hovered .pet-tail-r { animation: pet-claude-wave .3s ease-in-out infinite alternate-reverse; }
 .pet[data-kind="bivir"].hovered .pet-arm-l { animation: pet-arm-a .36s ease-in-out infinite alternate; }
 .pet[data-kind="bivir"].hovered .pet-arm-r { animation: pet-arm-b .36s ease-in-out infinite alternate; }
 .pet.hovered .pet-sprite { transform: rotate(var(--tilt, 0deg)) scale(1.055) translateY(-1px); }
@@ -3562,7 +3453,7 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
   transform: rotate(var(--tilt, 0deg)) scale(1.07);
   filter: drop-shadow(0 0 7px color-mix(in srgb, #ff7aa8 55%, transparent)) drop-shadow(0 3px 3px rgb(var(--shadow-rgb) / .22));
 }
-.pet.happy .pet-tail-l, .pet.happy .pet-tail-r { animation: pet-claw-wave .22s ease-in-out infinite alternate; }
+.pet.happy .pet-tail-l, .pet.happy .pet-tail-r { animation: pet-claude-wave .22s ease-in-out infinite alternate; }
 .pet.happy .pet-tail { animation: pet-tail .22s ease-in-out infinite alternate; }
 .pet.happy .pet-arm-l { animation: pet-arm-a .28s ease-in-out infinite alternate; }
 .pet.happy .pet-arm-r { animation: pet-arm-b .28s ease-in-out infinite alternate; }
@@ -3615,15 +3506,15 @@ html.has-shader .code-block { background: color-mix(in srgb, var(--code-bg) 70%,
   from { transform: translateY(-2.6px); }
   to { transform: translateY(0); }
 }
-@keyframes pet-claw-a {
+@keyframes pet-claude-a {
   from { transform: rotate(-5deg) translateY(0); }
   to { transform: rotate(9deg) translateY(-1.4px); }
 }
-@keyframes pet-claw-b {
+@keyframes pet-claude-b {
   from { transform: rotate(9deg) translateY(-1.4px); }
   to { transform: rotate(-5deg) translateY(0); }
 }
-@keyframes pet-claw-wave {
+@keyframes pet-claude-wave {
   from { transform: rotate(-12deg) translateY(-1px); }
   to { transform: rotate(12deg) translateY(-1px); }
 }
@@ -3698,6 +3589,6 @@ html.snow-grabbing, html.snow-grabbing * { cursor: grabbing !important; }
   .pet .pet-body-wrap, .pet .pet-feet, .pet .pet-tail, .pet .pet-arm, .pet .pet-ear,
   .pet-choice-art .pet-body-wrap, .pet-choice-art .pet-feet, .pet-choice-art .pet-tail, .pet-choice-art .pet-arm, .pet-choice-art .pet-ear,
   .pet.walking .pet-hop, .pet.hop .pet-hop, .pet.hovered .pet-tail, .pet.sleep .pet-zzz, .pet-heart { animation: none !important; }
-  .pet-sprite, .pet-flip, .pet-shadow, .fx-knob, .fx-switch, .app-bg-shader, .snow-layer, .pets-layer { transition: none !important; }
+  .pet-sprite, .pet-flip, .pet-shadow, .fx-knob, .fx-switch, .snow-layer, .pets-layer { transition: none !important; }
   .pet-heart { display: none !important; }
 }

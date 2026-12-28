@@ -40,8 +40,11 @@ const SnowFX = (function () {
   let pile = [];
   let pileW = 0;
   let box = null; // composer box: { left, right, top, radius }
+  let composerRadius = null;
   let pileLeft = 0, pileRight = 0, pileTop = 0;
-  let rectChecked = 0;
+  let suspended = false; // true while the WebView viewport is minimized/tiny
+  let observer = null;
+  let settleTimer = 0;
   let pileMax = 0, pileAvg = 0, pileSum = 0;
   let balls = [];
   let stacks = [];
@@ -84,11 +87,55 @@ const SnowFX = (function () {
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+  function viewportTiny() {
+    return window.innerWidth < 240 || window.innerHeight < 160;
+  }
+
+  // Reduced-motion mode has no animation loop, so layout changes (e.g. the
+  // sidebar slide) must redraw explicitly. Re-measure a few times while the
+  // CSS transition settles (reduced-motion transitions are near-instant but
+  // the first forced layout right after a class flip may still see the old
+  // geometry).
+  function settleReducedMotion() {
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
+    const t0 = performance.now();
+    const tick = function () {
+      settleTimer = 0;
+      if (!enabled || !reduced || suspended || rolling) return;
+      measureComposer(performance.now(), true);
+      drawScene();
+      if (performance.now() - t0 < 520) settleTimer = setTimeout(tick, 70);
+    };
+    settleTimer = setTimeout(tick, 50);
+  }
+
+  function bindObserver() {
+    if (observer || typeof MutationObserver === "undefined") return;
+    const app = document.getElementById("app") || document.body;
+    if (!app) return;
+    observer = new MutationObserver(function () {
+      if (!enabled || !reduced || rolling || suspended) return;
+      measureComposer(performance.now(), true);
+      drawScene();
+      settleReducedMotion();
+    });
+    observer.observe(app, { attributes: true, attributeFilter: ["class", "style"] });
+  }
+
   function bind() {
     if (bound) return;
     bound = true;
     window.addEventListener("resize", function () {
       if (!enabled) return;
+      if (viewportTiny()) {
+        // Minimizing fires a resize to a tiny viewport (e.g. 160x28). Keep
+        // the previous size, canvas, pile, balls and snowmen untouched.
+        suspended = true;
+        lastTs = performance.now();
+        return;
+      }
+      const wasSuspended = suspended;
+      suspended = false;
       resize();
       measureComposer(performance.now(), true);
       for (const b of balls) {
@@ -101,6 +148,7 @@ const SnowFX = (function () {
         st.baseX = clamp(st.baseX, st.balls[0].r + 4, Math.max(st.balls[0].r + 4, vw - st.balls[0].r - 4));
         layoutStack(st);
       }
+      if (wasSuspended) lastTs = performance.now();
       drawScene();
     }, { passive: true });
     document.addEventListener("visibilitychange", function () {
@@ -154,6 +202,8 @@ const SnowFX = (function () {
 
   function resize() {
     if (!canvas) return;
+    if (viewportTiny()) { suspended = true; return; }
+    suspended = false;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     vw = Math.max(1, window.innerWidth);
     vh = Math.max(1, window.innerHeight);
@@ -167,19 +217,70 @@ const SnowFX = (function () {
     syncFlakeCount();
   }
 
+  // Shift everything that lives in composer/window snow coordinates when the
+  // composer moves without changing width (e.g. sidebar collapse/expand).
+  function shiftSnowWorld(dx, dy) {
+    if (!dx && !dy) return;
+    pileLeft += dx; pileRight += dx; pileTop += dy;
+    for (const b of balls) {
+      if (b.held) continue;
+      b.x += dx; b.y += dy;
+      b.tx += dx; b.ty += dy;
+    }
+    for (const st of stacks) {
+      st.baseX += dx;
+      layoutStack(st);
+    }
+    for (const p of puffs) { p.x += dx; p.y += dy; }
+  }
+
   function measureComposer(now, force) {
-    if (!force && now - rectChecked < 350) return;
-    rectChecked = now;
     const el = document.getElementById("composer");
     if (!el) { box = null; return; }
     const r = el.getBoundingClientRect();
     if (r.width < 80 || r.height < 10 || r.bottom < 0 || r.top > vh) { box = null; return; }
-    const cs = getComputedStyle(el);
-    const radius = Math.max(0, parseFloat(cs.borderTopLeftRadius) || 0);
-    box = { left: r.left, right: r.right, top: r.top, radius: radius };
+    if (composerRadius === null) {
+      const cs = getComputedStyle(el);
+      composerRadius = Math.max(0, parseFloat(cs.borderTopLeftRadius) || 0);
+    }
+    const radius = composerRadius;
+    const prev = box;
     const left = r.left + radius + 2;
     const right = r.right - radius - 2;
-    if (right - left < 40) { pileLeft = 0; pileRight = 0; pileTop = r.top; pileW = 0; pile = []; return; }
+    if (right - left < 40) {
+      if (prev) {
+        const dx = r.left - prev.left;
+        const dy = r.top - prev.top;
+        if (dx || dy) shiftSnowWorld(dx, dy);
+      }
+      box = { left: r.left, right: r.right, top: r.top, radius: radius };
+      pileLeft = 0; pileRight = 0; pileTop = r.top; pileW = 0; pile = [];
+      return;
+    }
+    const newSpan = right - left;
+    if (prev && pileW > 0) {
+      const oldSpan = pileRight - pileLeft;
+      if (Math.abs(newSpan - oldSpan) < 0.75) {
+        // Pure translation: glide the settled snow and snow creatures along
+        // with the composer instead of waiting for the next throttle tick.
+        const dx = left - pileLeft;
+        const dy = r.top - pileTop;
+        shiftSnowWorld(dx, dy);
+        box = { left: r.left, right: r.right, top: r.top, radius: radius };
+        pileLeft = left;
+        pileRight = right;
+        pileTop = r.top;
+        return;
+      }
+    }
+    // Width (or position) changed: keep snow creatures anchored to the moving
+    // left/top edge and re-sample the pile columns across the new span.
+    if (prev) {
+      const dx = left - pileLeft;
+      const dy = r.top - pileTop;
+      if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) shiftSnowWorld(dx, dy);
+    }
+    box = { left: r.left, right: r.right, top: r.top, radius: radius };
     pileLeft = left;
     pileRight = right;
     pileTop = r.top;
@@ -1151,10 +1252,21 @@ const SnowFX = (function () {
   function loop(now) {
     raf = requestAnimationFrame(loop);
     if (!enabled || document.hidden) { lastTs = now; return; }
+    if (viewportTiny()) {
+      suspended = true;
+      lastTs = now;
+      return;
+    }
+    if (suspended) {
+      suspended = false;
+      resize();
+      measureComposer(now, true);
+      lastTs = now;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
     time += dt;
-    measureComposer(now, false);
+    measureComposer(now, true);
     if (!reduced) step(dt);
     updateBalls(dt);
     drawScene();
@@ -1195,6 +1307,7 @@ const SnowFX = (function () {
       const c = ensureCanvas();
       if (!c) return;
       bind();
+      bindObserver();
       const nowReduced = reducedMotion();
       if (enabled && c.classList.contains("show")) {
         if (nowReduced !== reduced) {
@@ -1203,7 +1316,9 @@ const SnowFX = (function () {
             stopLoop();
             seedStatic();
             drawScene();
+            settleReducedMotion();
           } else {
+            if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
             time = 0; lastTs = performance.now();
             if (!raf) raf = requestAnimationFrame(loop);
           }
@@ -1230,6 +1345,7 @@ const SnowFX = (function () {
     } else {
       enabled = false;
       stopLoop();
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
       resetBalls();
       if (canvas) canvas.classList.remove("show");
       if (ctx) ctx.clearRect(0, 0, vw, vh);
@@ -1251,6 +1367,7 @@ const SnowFX = (function () {
     return {
       enabled: enabled,
       reduced: reduced,
+      suspended: suspended,
       flakes: flakes.length,
       columns: pileW,
       pileMax: Number(pileMax.toFixed(2)),

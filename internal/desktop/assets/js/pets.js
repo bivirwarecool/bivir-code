@@ -1,5 +1,5 @@
-// Desktop pets: one selectable mascot roaming the window — Claude's blocky
-// orange Clawd or bivir the beaver. It walks around, looks about, follows the
+// Desktop pets: one selectable mascot roaming the window — Claude, the blocky
+// orange buddy, or bivir the beaver. It walks around, looks about, follows the
 // cursor with its eyes and loves being petted.
 "use strict";
 
@@ -25,9 +25,9 @@ function petEyes(cx1, cx2, cy, r, ink) {
   '</g>';
 }
 
-// Clawd — Claude Code's blocky orange buddy: stubby side claws, four little
+// Claude — the blocky orange buddy: stubby side claws, four little
 // legs, two big dark eyes and a tiny content smile.
-function clawdSvg() {
+function claudeSvg() {
   return '<svg class="pet-sprite" viewBox="0 0 64 64" aria-hidden="true">' +
     '<g class="pet-feet pet-feet-a">' +
       '<rect x="15.5" y="46" width="7" height="10" rx="3.2" fill="#c4613f"/>' +
@@ -96,17 +96,20 @@ function bivirSvg() {
 }
 
 function normalizePetKind(kind) {
-  return kind === "bivir" ? "bivir" : "clawd";
+  const k = String(kind == null ? "" : kind).trim().toLowerCase();
+  if (k === "bivir") return "bivir";
+  // Legacy "clawd" is accepted as an alias for the renamed Claude pet.
+  return "claude";
 }
 
 function petSvg(kind) {
-  return normalizePetKind(kind) === "bivir" ? bivirSvg() : clawdSvg();
+  return normalizePetKind(kind) === "bivir" ? bivirSvg() : claudeSvg();
 }
 
-const PET_KINDS = ["clawd", "bivir"];
+const PET_KINDS = ["claude", "bivir"];
 
 const PET_DEFS = {
-  clawd: { kind: "clawd", size: 60, speed: 46 },
+  claude: { kind: "claude", size: 60, speed: 46 },
   bivir: { kind: "bivir", size: 64, speed: 42 },
 };
 
@@ -121,7 +124,7 @@ const PetsFX = (function () {
   let bound = false;
   let reduced = false;
   let light = false;
-  let activeKind = "clawd";
+  let activeKind = "claude";
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 

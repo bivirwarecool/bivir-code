@@ -80,6 +80,7 @@ type Backend struct {
 	testing    map[string]bool
 	searching  map[string]bool
 	preview    *previewServer
+	bgServer   *backgroundServer
 	voice      *voiceManager
 	update     *updateManager
 }
@@ -110,6 +111,9 @@ func NewBackend(opt BackendOptions) *Backend {
 	if ps, err := startPreviewServer(b.currentWorkspace); err == nil {
 		b.preview = ps
 	}
+	if bs, err := startBackgroundServer(filepath.Join(opt.DataDir, "backgrounds")); err == nil {
+		b.bgServer = bs
+	}
 	return b
 }
 
@@ -119,6 +123,7 @@ func (b *Backend) Close() {
 	b.closed = true
 	b.unsubscribeLocked()
 	preview := b.preview
+	bgServer := b.bgServer
 	voice := b.voice
 	b.mu.Unlock()
 	if voice != nil {
@@ -126,6 +131,9 @@ func (b *Backend) Close() {
 	}
 	if preview != nil {
 		_ = preview.Close()
+	}
+	if bgServer != nil {
+		_ = bgServer.Close()
 	}
 }
 
@@ -256,20 +264,18 @@ type appInfo struct {
 }
 
 type uiConfig struct {
-	Theme           string              `json:"theme"`
-	Language        string              `json:"language"`
-	Opacity         int                 `json:"opacity"`
-	Blur            int                 `json:"blur"`
-	Shader          string              `json:"shader"`
-	Shaders         []config.ShaderFile `json:"shaders"`
-	Snow            bool                `json:"snow"`
-	Pets            bool                `json:"pets"`
-	Pet             string              `json:"pet"`
-	DefaultProvider string              `json:"default_provider"`
-	DefaultModel    string              `json:"default_model"`
-	PermissionMode  string              `json:"permission_mode"`
-	AlwaysAllow     []string            `json:"always_allow"`
-	CustomTheme     config.CustomTheme  `json:"custom_theme"`
+	Theme           string             `json:"theme"`
+	Language        string             `json:"language"`
+	Opacity         int                `json:"opacity"`
+	Blur            int                `json:"blur"`
+	Snow            bool               `json:"snow"`
+	Pets            bool               `json:"pets"`
+	Pet             string             `json:"pet"`
+	DefaultProvider string             `json:"default_provider"`
+	DefaultModel    string             `json:"default_model"`
+	PermissionMode  string             `json:"permission_mode"`
+	AlwaysAllow     []string           `json:"always_allow"`
+	CustomTheme     config.CustomTheme `json:"custom_theme"`
 }
 
 // CurrentView is the active session (or draft) plus its runtime state.
@@ -375,11 +381,9 @@ func baseName(p string) string {
 func (b *Backend) uiConfig() uiConfig {
 	c := b.opt.Cfg.Get()
 	allow := append([]string{}, c.AlwaysAllow...)
-	shaders := make([]config.ShaderFile, len(c.Shaders))
-	copy(shaders, c.Shaders)
 	return uiConfig{
 		Theme: c.Theme, Language: c.Language, Opacity: c.Opacity, Blur: c.Blur,
-		Shader: c.Shader, Shaders: shaders, Snow: c.Snow, Pets: c.PetsEnabled(), Pet: c.Pet,
+		Snow: c.Snow, Pets: c.PetsEnabled(), Pet: c.Pet,
 		DefaultProvider: c.DefaultProvider, DefaultModel: c.DefaultModel,
 		PermissionMode: c.PermissionMode, AlwaysAllow: allow, CustomTheme: c.CustomTheme,
 	}
@@ -657,12 +661,6 @@ func (b *Backend) Invoke(method string, payload json.RawMessage) (any, error) {
 		return b.rpcSetOpacity(payload)
 	case "config.set_blur":
 		return b.rpcSetBlur(payload)
-	case "config.add_shader":
-		return b.rpcAddShader(payload)
-	case "config.set_shader":
-		return b.rpcSetShader(payload)
-	case "config.remove_shader":
-		return b.rpcRemoveShader(payload)
 	case "config.set_snow":
 		return b.rpcSetSnow(payload)
 	case "config.set_pets":
@@ -759,6 +757,8 @@ func (b *Backend) Invoke(method string, payload json.RawMessage) (any, error) {
 		return b.rpcWindowControl(payload)
 	case "fs.list_dirs":
 		return b.rpcListDirs(payload)
+	case "fs.create_dir":
+		return b.rpcCreateDir(payload)
 	}
 	return nil, fmt.Errorf("неизвестный метод: %s", method)
 }
@@ -1214,108 +1214,6 @@ func (b *Backend) rpcSetBlur(payload json.RawMessage) (any, error) {
 	return map[string]any{"config": b.uiConfig()}, nil
 }
 
-func (b *Backend) rpcAddShader(payload json.RawMessage) (any, error) {
-	var in struct {
-		Name string `json:"name"`
-		Code string `json:"code"`
-	}
-	if err := decodePayload(payload, &in); err != nil {
-		return nil, err
-	}
-	code := config.NormalizeShaderCode(in.Code)
-	if strings.TrimSpace(code) == "" {
-		return nil, errors.New("файл шейдера пустой")
-	}
-	if len(code) > config.MaxShaderCodeBytes {
-		return nil, errors.New("файл шейдера слишком большой (максимум 20 КБ)")
-	}
-	cfg := b.opt.Cfg.Get()
-	if len(cfg.Shaders) >= config.MaxShaderFiles {
-		return nil, fmt.Errorf("слишком много шейдеров (максимум %d)", config.MaxShaderFiles)
-	}
-	used := make(map[string]bool, len(cfg.Shaders))
-	for _, sf := range cfg.Shaders {
-		used[sf.ID] = true
-	}
-	base := time.Now().UnixNano()
-	id := fmt.Sprintf("shader-%x", base)
-	for n := 1; used[id]; n++ {
-		id = fmt.Sprintf("shader-%x-%d", base, n)
-	}
-	file := config.ShaderFile{ID: id, Name: config.NormalizeShaderName(in.Name), Code: code}
-	if err := b.opt.Cfg.Update(func(c *config.Config) {
-		c.Shaders = append(c.Shaders, file)
-		c.Shader = file.ID
-	}); err != nil {
-		return nil, fmt.Errorf("не удалось сохранить шейдер: %v", err)
-	}
-	return map[string]any{"config": b.uiConfig(), "shader": file}, nil
-}
-
-func (b *Backend) rpcSetShader(payload json.RawMessage) (any, error) {
-	var in struct {
-		Shader string `json:"shader"`
-	}
-	if err := decodePayload(payload, &in); err != nil {
-		return nil, err
-	}
-	id := strings.TrimSpace(in.Shader)
-	if id != "" {
-		found := false
-		for _, sf := range b.opt.Cfg.Get().Shaders {
-			if sf.ID == id {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("неизвестный шейдер %q", in.Shader)
-		}
-	}
-	if err := b.opt.Cfg.Update(func(c *config.Config) { c.Shader = id }); err != nil {
-		return nil, fmt.Errorf("не удалось сохранить шейдер: %v", err)
-	}
-	return map[string]any{"config": b.uiConfig()}, nil
-}
-
-func (b *Backend) rpcRemoveShader(payload json.RawMessage) (any, error) {
-	var in struct {
-		ID string `json:"id"`
-	}
-	if err := decodePayload(payload, &in); err != nil {
-		return nil, err
-	}
-	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		return nil, errors.New("шейдер не найден")
-	}
-	found := false
-	err := b.opt.Cfg.Update(func(c *config.Config) {
-		out := c.Shaders[:0]
-		for _, sf := range c.Shaders {
-			if sf.ID == id {
-				found = true
-				continue
-			}
-			out = append(out, sf)
-		}
-		if !found {
-			return
-		}
-		c.Shaders = out
-		if c.Shader == id {
-			c.Shader = ""
-		}
-	})
-	if err != nil {
-		return nil, fmt.Errorf("не удалось сохранить шейдер: %v", err)
-	}
-	if !found {
-		return nil, errors.New("шейдер не найден")
-	}
-	return map[string]any{"config": b.uiConfig()}, nil
-}
-
 func (b *Backend) rpcSetSnow(payload json.RawMessage) (any, error) {
 	var in struct {
 		Enabled bool `json:"enabled"`
@@ -1352,7 +1250,7 @@ func (b *Backend) rpcSetPet(payload json.RawMessage) (any, error) {
 	if err := decodePayload(payload, &in); err != nil {
 		return nil, err
 	}
-	pet := strings.ToLower(strings.TrimSpace(in.Pet))
+	pet := config.NormalizePetKind(in.Pet)
 	if !config.IsPetKind(pet) {
 		return nil, fmt.Errorf("неизвестный питомец %q", in.Pet)
 	}
@@ -1405,9 +1303,18 @@ func backgroundMime(ext string) string {
 		return "image/webp"
 	case ".gif":
 		return "image/gif"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
 	}
 	return ""
 }
+
+const (
+	maxBackgroundImageBytes = 12 << 20
+	maxBackgroundVideoBytes = 50 << 20
+)
 
 func (b *Backend) backgroundPath(fname string) (string, bool) {
 	if fname == "" || filepath.Base(fname) != fname || strings.ContainsAny(fname, `/\`) {
@@ -1416,23 +1323,53 @@ func (b *Backend) backgroundPath(fname string) (string, bool) {
 	return filepath.Join(b.opt.DataDir, "backgrounds", fname), true
 }
 
+func backgroundKind(ext string) string {
+	if strings.HasPrefix(backgroundMime(ext), "video/") {
+		return "video"
+	}
+	return "image"
+}
+
+// backgroundURL resolves the loopback URL for the active background file, or
+// "" when there is none on disk.
+func (b *Backend) backgroundURL(fname string) (string, string) {
+	path, ok := b.backgroundPath(fname)
+	if !ok {
+		return "", ""
+	}
+	mime := backgroundMime(filepath.Ext(path))
+	if mime == "" {
+		return "", ""
+	}
+	if st, err := os.Stat(path); err != nil || st.IsDir() || st.Size() == 0 {
+		return "", ""
+	}
+	kind := "image"
+	if strings.HasPrefix(mime, "video/") {
+		kind = "video"
+	}
+	if b.bgServer != nil {
+		return b.bgServer.URL(fname), kind
+	}
+	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+		return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), kind
+	}
+	return "", ""
+}
+
 func (b *Backend) rpcBackgroundGet() (any, error) {
 	ct := b.opt.Cfg.Get().CustomTheme
 	if ct.BackgroundImage == "" {
-		return map[string]any{"data_url": "", "name": ""}, nil
+		return map[string]any{"url": "", "name": "", "kind": ""}, nil
 	}
-	path, ok := b.backgroundPath(ct.BackgroundImage)
-	if !ok {
-		return map[string]any{"data_url": "", "name": ""}, nil
-	}
-	mime := backgroundMime(filepath.Ext(path))
-	data, err := os.ReadFile(path)
-	if err != nil || mime == "" || len(data) == 0 {
-		return map[string]any{"data_url": "", "name": ""}, nil
+	url, kind := b.backgroundURL(ct.BackgroundImage)
+	if url == "" {
+		return map[string]any{"url": "", "name": "", "kind": ""}, nil
 	}
 	return map[string]any{
-		"data_url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data),
-		"name":     ct.BackgroundName,
+		"url":  url,
+		"name": ct.BackgroundName,
+		"kind": kind,
 	}, nil
 }
 
@@ -1446,18 +1383,20 @@ func (b *Backend) rpcBackgroundSet(payload json.RawMessage) (any, error) {
 	}
 	raw := strings.TrimSpace(in.DataURL)
 	if !strings.HasPrefix(raw, "data:") {
-		return nil, errors.New("некорректное изображение")
+		return nil, errors.New("некорректный файл фона")
 	}
 	comma := strings.IndexByte(raw, ',')
 	if comma < 0 {
-		return nil, errors.New("некорректное изображение")
+		return nil, errors.New("некорректный файл фона")
 	}
 	meta := raw[5:comma]
 	if !strings.HasSuffix(strings.ToLower(meta), ";base64") {
-		return nil, errors.New("некорректное изображение")
+		return nil, errors.New("некорректный файл фона")
 	}
 	mime := strings.ToLower(strings.SplitN(meta, ";", 2)[0])
 	ext := ""
+	kind := "image"
+	maxBytes := int64(maxBackgroundImageBytes)
 	switch mime {
 	case "image/png":
 		ext = "png"
@@ -1468,15 +1407,26 @@ func (b *Backend) rpcBackgroundSet(payload json.RawMessage) (any, error) {
 		ext = "webp"
 	case "image/gif":
 		ext = "gif"
+	case "video/mp4":
+		ext = "mp4"
+		kind = "video"
+		maxBytes = maxBackgroundVideoBytes
+	case "video/webm":
+		ext = "webm"
+		kind = "video"
+		maxBytes = maxBackgroundVideoBytes
 	default:
-		return nil, errors.New("поддерживаются только PNG, JPEG, WebP и GIF")
+		return nil, errors.New("поддерживаются только PNG, JPEG, WebP, GIF, MP4 и WebM")
 	}
 	data, err := base64.StdEncoding.DecodeString(raw[comma+1:])
 	if err != nil || len(data) == 0 {
-		return nil, errors.New("некорректное изображение")
+		return nil, errors.New("некорректный файл фона")
 	}
-	if len(data) > 12<<20 {
-		return nil, errors.New("файл слишком большой: максимум 12 МБ")
+	if int64(len(data)) > maxBytes {
+		if kind == "video" {
+			return nil, errors.New("файл слишком большой: видео — до 50 МБ")
+		}
+		return nil, errors.New("файл слишком большой: изображения — до 12 МБ")
 	}
 	dir := filepath.Join(b.opt.DataDir, "backgrounds")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -1506,9 +1456,11 @@ func (b *Backend) rpcBackgroundSet(payload json.RawMessage) (any, error) {
 			_ = os.Remove(oldPath)
 		}
 	}
+	url, _ := b.backgroundURL(fname)
 	return map[string]any{
-		"config":         b.uiConfig(),
-		"background_url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data),
+		"config": b.uiConfig(),
+		"kind":   kind,
+		"url":    url,
 	}, nil
 }
 
@@ -2482,6 +2434,77 @@ func (b *Backend) rpcListDirs(payload json.RawMessage) (any, error) {
 		res.Parent = parent
 	}
 	return res, nil
+}
+
+func validFolderName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return false
+	}
+	if len([]rune(name)) > 255 {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return false
+		}
+	}
+	base := strings.ToUpper(name)
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
+	switch base {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return false
+	}
+	return true
+}
+
+func (b *Backend) rpcCreateDir(payload json.RawMessage) (any, error) {
+	var in struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := decodePayload(payload, &in); err != nil {
+		return nil, err
+	}
+	rawParent := strings.TrimSpace(in.Path)
+	if rawParent == "" {
+		return nil, errors.New("папка не найдена")
+	}
+	parent, err := filepath.Abs(rawParent)
+	if err != nil {
+		return nil, errors.New("папка не найдена")
+	}
+	st, statErr := os.Stat(parent)
+	if statErr != nil || !st.IsDir() {
+		return nil, errors.New("папка не найдена: " + parent)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, errors.New("укажите имя папки")
+	}
+	if !validFolderName(name) {
+		return nil, errors.New("некорректное имя папки")
+	}
+	target := filepath.Join(parent, name)
+	if _, statErr := os.Stat(target); statErr == nil {
+		return nil, errors.New("папка уже существует")
+	}
+	if err := os.Mkdir(target, 0o755); err != nil {
+		if os.IsExist(err) {
+			return nil, errors.New("папка уже существует")
+		}
+		if os.IsNotExist(err) {
+			return nil, errors.New("папка не найдена: " + parent)
+		}
+		return nil, fmt.Errorf("не удалось создать папку: %v", err)
+	}
+	return map[string]any{"path": target, "name": name}, nil
 }
 
 // ---------------------------------------------------------------------------

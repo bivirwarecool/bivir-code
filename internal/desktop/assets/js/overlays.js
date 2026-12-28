@@ -1373,6 +1373,17 @@ function folderPickerOverlayHtml() {
               '<button class="btn tiny" type="button" data-action="folder-go"' + (fp.busy ? ' disabled' : '') + '>' + esc(t("folder.go")) + '</button>' +
             '</div>' +
           '</div>' +
+          '<div class="folder-new">' +
+            '<button class="btn small ghost folder-new-btn" type="button" data-action="folder-new-open"' + ((fp.busy || fp.loading || !fp.path || fp.creating) ? ' disabled' : '') + '>' +
+              icon("folder-plus", 14) + esc(t("folder.newFolder")) +
+            '</button>' +
+            (fp.newOpen ? '<div class="folder-new-form">' +
+              '<input id="folder-new-input" class="input folder-new-input" type="text" value="' + esc(fp.newName || "") + '" placeholder="' + esc(t("folder.newFolderPh")) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("folder.newFolderPh")) + '"' + (fp.creating ? ' disabled' : '') + '>' +
+              '<button class="btn small primary-soft" type="button" data-action="folder-new-create"' + (fp.creating ? ' disabled' : '') + '>' + icon(fp.creating ? "loader" : "check", 13, fp.creating ? "spin" : "") + esc(t("folder.create")) + '</button>' +
+              '<button class="btn small ghost folder-new-cancel" type="button" data-action="folder-new-cancel" title="' + esc(t("common.cancel")) + '" aria-label="' + esc(t("common.cancel")) + '"' + (fp.creating ? ' disabled' : '') + '>' + icon("x", 13) + '</button>' +
+            '</div>' : '') +
+          '</div>' +
+          (fp.newError ? '<div class="form-error folder-new-error">' + icon("alert", 15) + '<span>' + esc(fp.newError) + '</span></div>' : '') +
           (fp.error ? '<div class="form-error">' + icon("alert", 15) + '<span>' + esc(fp.error) + '</span></div>' : '') +
           '<div class="folder-list" id="folder-list" role="listbox" aria-label="' + esc(t("folder.listAria")) + '">' + folderListHtml(fp) + '</div>' +
         '</div>' +
@@ -1393,6 +1404,7 @@ function newFolderPickerState(target) {
   return {
     path: "", name: "", parent: "", isRoot: false, dirs: [], roots: [], places: [],
     input: "", loading: true, error: "", busy: false, seq: 0,
+    newOpen: false, newName: "", newError: "", creating: false,
     target: target || "chat", // "chat" changes the open chat folder, "project" fills the project dialog
   };
 }
@@ -1434,6 +1446,10 @@ async function loadFolderPicker(path) {
   if (!fp) return;
   fp.loading = true;
   fp.error = "";
+  fp.newOpen = false;
+  fp.newName = "";
+  fp.newError = "";
+  fp.creating = false;
   fp.seq = (fp.seq || 0) + 1;
   const seq = fp.seq;
   renderBaseModals();
@@ -1461,20 +1477,65 @@ async function loadFolderPicker(path) {
 }
 
 function folderNavigate(path) {
-  if (!ui.folderPicker || ui.folderPicker.busy) return;
+  if (!ui.folderPicker || ui.folderPicker.busy || ui.folderPicker.creating) return;
   loadFolderPicker(path || "");
 }
 
 function folderGo(value) {
   const fp = ui.folderPicker;
-  if (!fp || fp.busy) return;
+  if (!fp || fp.busy || fp.creating) return;
   const raw = String(value == null ? fp.input : value).trim();
   loadFolderPicker(raw);
 }
 
+function openNewFolderForm() {
+  const fp = ui.folderPicker;
+  if (!fp || fp.busy || fp.loading || fp.creating || !fp.path) return;
+  fp.newOpen = true;
+  fp.newName = "";
+  fp.newError = "";
+  renderBaseModals();
+  focusEl("#folder-new-input");
+}
+
+function cancelNewFolderForm() {
+  const fp = ui.folderPicker;
+  if (!fp || fp.creating) return;
+  fp.newOpen = false;
+  fp.newName = "";
+  fp.newError = "";
+  renderBaseModals();
+  focusEl('[data-action="folder-new-open"]');
+}
+
+async function createFolderInPicker() {
+  const fp = ui.folderPicker;
+  if (!fp || fp.creating || fp.loading || fp.busy || !fp.path) return;
+  const parent = fp.path;
+  fp.creating = true;
+  fp.newError = "";
+  renderBaseModals();
+  focusEl("#folder-new-input");
+  try {
+    await Bivir.call("fs.create_dir", { path: parent, name: String(fp.newName || "") });
+    if (!ui.folderPicker || ui.folderPicker !== fp) return;
+    fp.creating = false;
+    fp.newOpen = false;
+    fp.newName = "";
+    fp.newError = "";
+    await loadFolderPicker(parent);
+  } catch (err) {
+    if (!ui.folderPicker || ui.folderPicker !== fp) return;
+    fp.creating = false;
+    fp.newError = (err && err.message) ? err.message : t("folder.createFailed");
+    renderBaseModals();
+    focusEl("#folder-new-input");
+  }
+}
+
 async function chooseCurrentFolder() {
   const fp = ui.folderPicker;
-  if (!fp || fp.busy || fp.loading || !fp.path) return;
+  if (!fp || fp.busy || fp.loading || fp.creating || !fp.path) return;
   if (fp.target === "project") {
     // Picking a folder for a project only fills the project dialog field.
     if (ui.project) {
@@ -2194,12 +2255,9 @@ function overlayAction(action, el, e) {
       return true;
     }
     case "bg-clear": clearCustomBackground(); return true;
-    case "shader-pick": pickShader(el.getAttribute("data-shader") || ""); return true;
-    case "shader-remove": removeShader(el.getAttribute("data-id") || ""); return true;
-    case "shader-choose": chooseShaderFile(); return true;
     case "snow-toggle": toggleSnow(); return true;
     case "pets-toggle": togglePets(); return true;
-    case "pet-pick": pickPet(el.getAttribute("data-pet") || "clawd"); return true;
+    case "pet-pick": pickPet(el.getAttribute("data-pet") || "claude"); return true;
     case "lang-pick": {
       const next = el.getAttribute("data-lang") || "en";
       setLanguage(next);
@@ -2299,6 +2357,9 @@ function overlayAction(action, el, e) {
       return true;
     }
     case "folder-choose": chooseCurrentFolder(); return true;
+    case "folder-new-open": openNewFolderForm(); return true;
+    case "folder-new-cancel": cancelNewFolderForm(); return true;
+    case "folder-new-create": createFolderInPicker(); return true;
     case "mp-select":
       selectModel(el.getAttribute("data-provider") || "", el.getAttribute("data-model") || "");
       return true;
@@ -2431,9 +2492,19 @@ function overlayKeyDown(e) {
     return false;
   }
   if (ui.folderPicker) {
-    if (k === "Escape") { e.preventDefault(); closeFolderPicker(); return true; }
+    if (k === "Escape") {
+      e.preventDefault();
+      if (ui.folderPicker.newOpen && !ui.folderPicker.creating) cancelNewFolderForm();
+      else closeFolderPicker();
+      return true;
+    }
     if (k === "Enter" && !e.isComposing) {
       const target = e.target;
+      if (target && target.id === "folder-new-input") {
+        e.preventDefault();
+        createFolderInPicker();
+        return true;
+      }
       if (target && target.id === "folder-path-input") {
         e.preventDefault();
         folderGo(target.value || "");
@@ -2509,6 +2580,15 @@ function onDocumentInput(e) {
   }
   if (target.id === "folder-path-input" && ui.folderPicker) {
     ui.folderPicker.input = target.value || "";
+    return;
+  }
+  if (target.id === "folder-new-input" && ui.folderPicker) {
+    ui.folderPicker.newName = target.value || "";
+    if (ui.folderPicker.newError) {
+      ui.folderPicker.newError = "";
+      const errEl = document.querySelector(".folder-new-error");
+      if (errEl) errEl.remove();
+    }
     return;
   }
   if (ui.project) {
@@ -2630,12 +2710,6 @@ function onDocumentChange(e) {
   if (target.id === "bg-file") {
     const file = target.files && target.files[0];
     if (file) uploadBackgroundFile(file);
-    return;
-  }
-  if (target.id === "shader-file") {
-    const file = target.files && target.files[0];
-    target.value = "";
-    if (file) addShaderFile(file);
     return;
   }
   const ppf = target.getAttribute("data-pp-field");

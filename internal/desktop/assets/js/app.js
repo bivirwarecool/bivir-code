@@ -58,9 +58,7 @@ const S = {
   sending: false,
   chat: { rendered: null, pinned: true, live: null },
   attach: { items: [], reading: 0 },
-  background: { url: "", name: "", file: "", pending: false },
-  shaderStatus: null,
-  shaderError: "",
+  background: { url: "", name: "", file: "", kind: "", pending: false },
 };
 
 const openTools = new Set();
@@ -491,7 +489,6 @@ function handlePush(msg) {
       applyTheme(S.config.theme || "foundry");
       if (S.config.theme === "custom" && bgFileName() && (!S.background.url || S.background.file !== bgFileName())) ensureBackgroundLoaded(false);
       applyBackgroundLayer();
-      applyShaderBackground(false);
       applySnowLayer();
       applyPetsLayer();
       if (nextLang !== lang()) {
@@ -2515,16 +2512,6 @@ function activeThemeObj() {
   return themeById((S.config && S.config.theme) || "foundry");
 }
 
-function applyShaderBackground(force) {
-  if (typeof ShaderFX === "undefined") return { active: false, error: "" };
-  const theme = activeThemeObj();
-  const res = ShaderFX.apply(S.config || {}, theme, !!force) || { active: false, error: "" };
-  const active = !!res.active;
-  document.documentElement.classList.toggle("has-shader", active);
-  S.shaderError = active ? "" : (res.error || "");
-  return res;
-}
-
 function applySnowLayer() {
   if (typeof SnowFX === "undefined") return;
   SnowFX.setEnabled(!!(S.config && S.config.snow), activeThemeObj());
@@ -2532,42 +2519,94 @@ function applySnowLayer() {
 
 function applyPetsLayer() {
   if (typeof PetsFX === "undefined") return;
-  PetsFX.setEnabled(!!(S.config && S.config.pets !== false), activeThemeObj(), (S.config && S.config.pet) || "clawd");
+  PetsFX.setEnabled(!!(S.config && S.config.pets !== false), activeThemeObj(), (S.config && S.config.pet) || "claude");
 }
 
 function applyThemeHooks(theme) {
   const th = theme || activeThemeObj();
-  if (typeof ShaderFX !== "undefined") ShaderFX.setTheme(th);
   if (typeof PetsFX !== "undefined") PetsFX.setTheme(th);
   if (typeof SnowFX !== "undefined") SnowFX.setTheme(th);
-  if (S.config && S.config.shader && typeof ShaderFX !== "undefined" && S.ready) {
-    const res = ShaderFX.apply(S.config, th, false) || { active: false, error: "" };
-    document.documentElement.classList.toggle("has-shader", !!res.active);
-    S.shaderError = res.active ? "" : (res.error || "");
-  }
 }
 
 function bgFileName() {
   return (S.config && S.config.custom_theme && S.config.custom_theme.background_image) || "";
 }
 
+function bgIsVideo(url, kind) {
+  if (kind === "video") return true;
+  const u = String(url || "");
+  return /^data:video\//i.test(u) || /\.(mp4|webm)(?:[?#]|$)/i.test(u);
+}
+
+function removeBackgroundVideo(layer) {
+  if (!layer) return;
+  const old = layer.querySelector("video.app-bg-video");
+  if (!old) return;
+  try { old.pause(); } catch (_) { /* ignore */ }
+  old.removeAttribute("src");
+  try { old.load(); } catch (_) { /* ignore */ }
+  old.remove();
+}
+
 function applyBackgroundLayer() {
   const layer = document.getElementById("app-bg");
   const root = document.documentElement;
-  const active = !!(S.config && S.config.theme === "custom" && bgFileName() && S.background && S.background.url);
+  const bg = S.background || {};
+  const active = !!(S.config && S.config.theme === "custom" && bgFileName() && bg.url);
   root.classList.toggle("has-bg", active);
-  if (layer) {
-    if (active) layer.style.backgroundImage = 'url("' + S.background.url.replace(/"/g, "%22") + '")';
-    else layer.style.backgroundImage = "";
-    layer.classList.toggle("show", active);
+  if (!layer) return active;
+  if (!active) {
+    layer.classList.remove("show");
+    layer.style.backgroundImage = "";
+    delete layer.dataset.kind;
+    removeBackgroundVideo(layer);
+    return false;
   }
-  return active;
+  const video = bgIsVideo(bg.url, bg.kind);
+  layer.dataset.kind = video ? "video" : "image";
+  if (!video) {
+    removeBackgroundVideo(layer);
+    layer.style.backgroundImage = 'url("' + bg.url.replace(/"/g, "%22") + '")';
+    layer.classList.add("show");
+    return true;
+  }
+  layer.style.backgroundImage = "";
+  let v = layer.querySelector("video.app-bg-video");
+  if (!v) {
+    v = document.createElement("video");
+    v.className = "app-bg-video";
+    v.muted = true;
+    v.defaultMuted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.autoplay = true;
+    v.preload = "auto";
+    v.setAttribute("muted", "");
+    v.setAttribute("playsinline", "");
+    v.setAttribute("aria-hidden", "true");
+    v.disablePictureInPicture = true;
+    layer.appendChild(v);
+  }
+  if (v.getAttribute("src") !== bg.url) {
+    v.setAttribute("src", bg.url);
+    try { v.load(); } catch (_) { /* ignore */ }
+  }
+  if (prefersReducedMotion()) {
+    try { v.pause(); } catch (_) { /* ignore */ }
+  } else {
+    try {
+      const p = v.play();
+      if (p && p.catch) p.catch(function () { /* autoplay may be blocked until interaction */ });
+    } catch (_) { /* ignore */ }
+  }
+  layer.classList.add("show");
+  return true;
 }
 
 async function ensureBackgroundLoaded(force) {
   const file = bgFileName();
   if (!file) {
-    S.background = { url: "", name: "", file: "", pending: false };
+    S.background = { url: "", name: "", file: "", kind: "", pending: false };
     applyBackgroundLayer();
     return "";
   }
@@ -2578,10 +2617,12 @@ async function ensureBackgroundLoaded(force) {
   try {
     const res = await Bivir.call("background.get");
     if (bgFileName() === file) {
+      const url = res && res.url ? res.url : (res && res.data_url ? res.data_url : "");
       S.background = {
-        url: res && res.data_url ? res.data_url : "",
+        url: url,
         name: res && res.name ? res.name : "",
         file: file,
+        kind: (res && res.kind) || (bgIsVideo(url) ? "video" : "image"),
         pending: false,
       };
     }
@@ -2610,7 +2651,6 @@ function setTheme(id) {
   S.config.theme = theme.id;
   applyTheme(theme.id);
   applyBackgroundLayer();
-  applyShaderBackground(false);
   if (theme.id === "custom" && bgFileName() && (!S.background.url || S.background.file !== bgFileName())) {
     ensureBackgroundLoaded(false);
   }
@@ -3102,7 +3142,6 @@ async function bootApp() {
     applyBackgroundLayer();
     S.cur = makeView(res.current);
     S.ready = true;
-    applyShaderBackground(true);
     applySnowLayer();
     applyPetsLayer();
     syncTitle();

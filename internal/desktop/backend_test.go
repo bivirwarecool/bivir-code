@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -410,17 +411,35 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 		t.Fatalf("theme = %q, want custom", cfgRes.Config.Theme)
 	}
 
-	// Background image: store, read back, and clear.
+	// Background image: store, serve over loopback, read back, and clear.
 	const pngDataURL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nDkAAAAASUVORK5CYII="
+	pngBytes, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(pngDataURL, "data:image/png;base64,"))
 	var bgSet struct {
-		Config        uiConfig `json:"config"`
-		BackgroundURL string   `json:"background_url"`
+		Config uiConfig `json:"config"`
+		Kind   string   `json:"kind"`
+		URL    string   `json:"url"`
 	}
 	if err := h.call("background.set", map[string]any{"data_url": pngDataURL, "name": "bg.png"}, &bgSet); err != nil {
 		t.Fatalf("background.set: %v", err)
 	}
-	if bgSet.BackgroundURL != pngDataURL {
-		t.Fatalf("background_url mismatch: %q", bgSet.BackgroundURL)
+	if bgSet.Kind != "image" || bgSet.URL == "" {
+		t.Fatalf("background.set result mismatch: %+v", bgSet)
+	}
+	fetchBackground := func(rawURL string) (int, string, []byte) {
+		t.Helper()
+		resp, err := http.Get(rawURL)
+		if err != nil {
+			t.Fatalf("GET background: %v", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read background: %v", err)
+		}
+		return resp.StatusCode, resp.Header.Get("Content-Type"), body
+	}
+	if code, ctype, body := fetchBackground(bgSet.URL); code != 200 || ctype != "image/png" || string(body) != string(pngBytes) {
+		t.Fatalf("served background mismatch: code=%d type=%q len=%d", code, ctype, len(body))
 	}
 	bgFile := bgSet.Config.CustomTheme.BackgroundImage
 	if bgFile == "" || bgSet.Config.CustomTheme.BackgroundName != "bg.png" {
@@ -430,16 +449,56 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 		t.Fatalf("background file missing: %v", err)
 	}
 	var bgGet struct {
-		DataURL string `json:"data_url"`
-		Name    string `json:"name"`
+		URL  string `json:"url"`
+		Name string `json:"name"`
+		Kind string `json:"kind"`
 	}
 	if err := h.call("background.get", nil, &bgGet); err != nil {
 		t.Fatalf("background.get: %v", err)
 	}
-	if bgGet.DataURL != pngDataURL || bgGet.Name != "bg.png" {
+	if bgGet.URL != bgSet.URL || bgGet.Name != "bg.png" || bgGet.Kind != "image" {
 		t.Fatalf("background.get mismatch: %+v", bgGet)
 	}
-	if err := h.call("background.set", map[string]any{"data_url": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="}, nil); err == nil || !strings.Contains(err.Error(), "PNG, JPEG, WebP и GIF") {
+
+	// Video wallpaper: MP4 is stored and streamed with the right MIME type.
+	const mp4DataURL = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE="
+	if err := h.call("background.set", map[string]any{"data_url": mp4DataURL, "name": "loop.mp4"}, &bgSet); err != nil {
+		t.Fatalf("background.set mp4: %v", err)
+	}
+	if bgSet.Kind != "video" || bgSet.URL == "" {
+		t.Fatalf("video background.set result mismatch: %+v", bgSet)
+	}
+	if code, ctype, body := fetchBackground(bgSet.URL); code != 200 || ctype != "video/mp4" || len(body) == 0 {
+		t.Fatalf("served video mismatch: code=%d type=%q len=%d", code, ctype, len(body))
+	}
+	if err := h.call("background.get", nil, &bgGet); err != nil {
+		t.Fatalf("background.get video: %v", err)
+	}
+	if bgGet.Kind != "video" || bgGet.Name != "loop.mp4" || bgGet.URL != bgSet.URL {
+		t.Fatalf("video background.get mismatch: %+v", bgGet)
+	}
+	if _, err := os.Stat(filepath.Join(h.dataDir, "backgrounds", bgFile)); !os.IsNotExist(err) {
+		t.Fatalf("replaced background file still exists: %v", err)
+	}
+	if resp, err := http.Get(bgSet.URL); err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("video URL status = %d", resp.StatusCode)
+		}
+	} else {
+		t.Fatalf("GET video URL: %v", err)
+	}
+	// Unknown files on the background server must 404.
+	tokenPrefix := bgSet.URL[:strings.LastIndex(bgSet.URL, "/")+1]
+	if resp, err := http.Get(tokenPrefix + "missing.mp4"); err != nil || resp.StatusCode != 404 {
+		var code int
+		if resp != nil {
+			code = resp.StatusCode
+			_ = resp.Body.Close()
+		}
+		t.Fatalf("missing background status = %d err=%v", code, err)
+	}
+	if err := h.call("background.set", map[string]any{"data_url": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="}, nil); err == nil || !strings.Contains(err.Error(), "PNG, JPEG, WebP, GIF, MP4 и WebM") {
 		t.Fatalf("unsupported background error = %v", err)
 	}
 	if err := h.call("background.clear", nil, &cfgRes); err != nil {
@@ -448,10 +507,7 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 	if cfgRes.Config.CustomTheme.BackgroundImage != "" || cfgRes.Config.CustomTheme.BackgroundName != "" {
 		t.Fatalf("background not cleared: %+v", cfgRes.Config.CustomTheme)
 	}
-	if _, err := os.Stat(filepath.Join(h.dataDir, "backgrounds", bgFile)); !os.IsNotExist(err) {
-		t.Fatalf("background file still exists: %v", err)
-	}
-	if err := h.call("background.get", nil, &bgGet); err != nil || bgGet.DataURL != "" {
+	if err := h.call("background.get", nil, &bgGet); err != nil || bgGet.URL != "" || bgGet.Kind != "" {
 		t.Fatalf("background.get after clear: %+v err=%v", bgGet, err)
 	}
 
@@ -995,6 +1051,44 @@ func TestWorkspaceListingSwitchAndTools(t *testing.T) {
 	}
 	if err := h.call("fs.list_dirs", map[string]any{"path": filepath.Join(ws2, "does-not-exist")}, nil); err == nil || !strings.Contains(err.Error(), "папка не найдена") {
 		t.Fatalf("missing folder listing error = %v", err)
+	}
+
+	// Folder creation inside the browsed folder.
+	var created struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := h.call("fs.create_dir", map[string]any{"path": ws2, "name": "fresh project"}, &created); err != nil {
+		t.Fatalf("fs.create_dir: %v", err)
+	}
+	if created.Name != "fresh project" || created.Path != filepath.Join(ws2, "fresh project") {
+		t.Fatalf("fs.create_dir result = %+v", created)
+	}
+	if st, err := os.Stat(created.Path); err != nil || !st.IsDir() {
+		t.Fatalf("created folder missing: %v", err)
+	}
+	if err := h.call("fs.list_dirs", map[string]any{"path": ws2}, &listing); err != nil {
+		t.Fatalf("fs.list_dirs after create: %v", err)
+	}
+	foundNew := false
+	for _, d := range listing.Dirs {
+		if d.Name == "fresh project" {
+			foundNew = true
+		}
+	}
+	if !foundNew {
+		t.Fatalf("created folder not listed: %+v", listing.Dirs)
+	}
+	for _, bad := range []string{"", "   ", ".", "..", "a/b", `a\b`, "bad:name", "CON", "trail."} {
+		if err := h.call("fs.create_dir", map[string]any{"path": ws2, "name": bad}, nil); err == nil {
+			t.Fatalf("fs.create_dir accepted invalid name %q", bad)
+		}
+	}
+	if err := h.call("fs.create_dir", map[string]any{"path": ws2, "name": "fresh project"}, nil); err == nil || !strings.Contains(err.Error(), "существует") {
+		t.Fatalf("duplicate folder error = %v", err)
+	}
+	if err := h.call("fs.create_dir", map[string]any{"path": filepath.Join(ws2, "nope"), "name": "x"}, nil); err == nil || !strings.Contains(err.Error(), "не найдена") {
+		t.Fatalf("missing parent error = %v", err)
 	}
 
 	type switchRes struct {

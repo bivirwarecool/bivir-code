@@ -1043,10 +1043,6 @@ function appearancePaneHtml() {
     '<h4 class="settings-section-title" style="margin-top:20px">' + esc(t("appearance.themeTitle")) + '</h4>' +
     '<div class="theme-grid">' + cards + '</div>' +
     editor +
-    '<h4 class="settings-section-title" style="margin-top:20px">' + esc(t("appearance.shaderTitle")) + '</h4>' +
-    '<p class="shader-section-hint">' + esc(t("shader.sectionHint")) + '</p>' +
-    shaderTilesHtml() +
-    shaderAddHtml() +
   '</div>';
 }
 
@@ -1059,7 +1055,7 @@ function appearanceToggleHtml(key, on, ico, label, desc) {
 }
 
 const PET_CHOICES = [
-  { id: "clawd", nameKey: "pet.clawd", descKey: "pet.clawdDesc" },
+  { id: "claude", nameKey: "pet.claude", descKey: "pet.claudeDesc" },
   { id: "bivir", nameKey: "pet.bivir", descKey: "pet.bivirDesc" },
 ];
 
@@ -1103,140 +1099,6 @@ async function pickPet(kind) {
     applyPetsLayer();
     renderSettingsBody(false);
     toast(localizeError(cleanErr(err)), "err");
-  }
-}
-
-function shaderTilesHtml() {
-  const current = shaderActiveId(S.config);
-  const list = shaderList(S.config);
-  let html = '<button class="shader-tile shader-tile-none' + (!current ? " active" : "") + '" type="button" data-action="shader-pick" data-shader="" aria-pressed="' + (!current ? "true" : "false") + '" title="' + esc(t("shader.pickAria", { name: t("shader.none") })) + '">' +
-    '<span class="shader-thumb shader-thumb-none">' + icon("ban", 18) + '</span>' +
-    '<span class="shader-tile-name">' + esc(t("shader.none")) + '</span>' +
-    (!current ? '<span class="shader-tile-check">' + icon("check", 12) + '</span>' : '') +
-  '</button>';
-  for (const sf of list) {
-    const id = String(sf.id || "");
-    const active = current === id;
-    const name = sf.name || t("shader.fileFallback");
-    html += '<div class="shader-tile-wrap">' +
-      '<button class="shader-tile' + (active ? " active" : "") + '" type="button" data-action="shader-pick" data-shader="' + esc(id) + '" aria-pressed="' + (active ? "true" : "false") + '" title="' + esc(t("shader.pickAria", { name: name })) + '">' +
-        '<span class="shader-thumb shader-thumb-file"><span class="shader-thumb-code">GLSL</span></span>' +
-        '<span class="shader-tile-name">' + esc(name) + '</span>' +
-        (active ? '<span class="shader-tile-check">' + icon("check", 12) + '</span>' : '') +
-      '</button>' +
-      '<button class="shader-tile-remove" type="button" data-action="shader-remove" data-id="' + esc(id) + '" title="' + esc(t("shader.remove")) + '" aria-label="' + esc(t("shader.remove")) + '">' + icon("x", 11) + '</button>' +
-    '</div>';
-  }
-  return '<div class="shader-grid">' + html + '</div>';
-}
-
-function shaderAddHtml() {
-  const st = S.shaderStatus || (S.shaderError ? { kind: "err", text: t("shader.compileFailed", { error: S.shaderError }) } : null);
-  return '<div class="shader-add">' +
-    '<button class="btn small primary-soft" type="button" data-action="shader-choose">' + icon("upload", 13) + esc(t("shader.addFile")) + '</button>' +
-    '<input type="file" id="shader-file" class="hidden" accept=".glsl,.frag,.fs,.shader,.txt,text/plain">' +
-  '</div>' +
-  '<p class="shader-hint shader-add-hint">' + esc(t("shader.addHint")) + '</p>' +
-  '<div class="shader-status' + (st ? " " + st.kind : "") + '" id="shader-status">' + esc(st ? st.text : "") + '</div>';
-}
-
-function setShaderStatus(kind, text) {
-  S.shaderStatus = text ? { kind: kind || "ok", text: text } : null;
-  const el = document.getElementById("shader-status");
-  if (!el) return;
-  el.className = "shader-status" + (text ? " " + (kind || "ok") : "");
-  el.textContent = text || "";
-}
-
-function shaderFileTooBig(code) {
-  if (typeof TextEncoder !== "undefined") {
-    try { return new TextEncoder().encode(code).length > 20000; } catch (_) { /* ignore */ }
-  }
-  return code.length > 20000;
-}
-
-function chooseShaderFile() {
-  const input = document.getElementById("shader-file");
-  if (input) input.click();
-}
-
-function readShaderFile(file) {
-  return new Promise(function (resolve, reject) {
-    try {
-      const reader = new FileReader();
-      reader.onload = function () { resolve(String(reader.result || "")); };
-      reader.onerror = function () { reject(new Error(t("shader.readFailed"))); };
-      reader.readAsText(file);
-    } catch (err) { reject(err); }
-  });
-}
-
-async function addShaderFile(file) {
-  if (!file) return;
-  try {
-    const code = await readShaderFile(file);
-    if (!code.trim()) {
-      setShaderStatus("err", t("shader.fileEmpty"));
-      toast(t("shader.fileEmpty"), "err");
-      return;
-    }
-    if (shaderFileTooBig(code)) {
-      setShaderStatus("err", t("shader.tooBig"));
-      toast(t("shader.tooBig"), "err");
-      return;
-    }
-    const check = ShaderFX.compileOnly(code);
-    if (!check.ok) {
-      const msg = t("shader.compileFailed", { error: check.error });
-      setShaderStatus("err", msg);
-      toast(msg, "err");
-      return;
-    }
-    const res = await Bivir.call("config.add_shader", { name: file.name || "shader.glsl", code: code });
-    if (res && res.config) S.config = res.config;
-    S.shaderStatus = { kind: "ok", text: t("shader.applied") };
-    const applied = applyShaderBackground(true);
-    if (applied && applied.error) {
-      S.shaderStatus = { kind: "err", text: t("shader.compileFailed", { error: applied.error }) };
-    }
-    renderSettingsBody(false);
-    toast(t("shader.applied"), "ok", 1800);
-  } catch (err) {
-    const msg = localizeError(cleanErr(err));
-    setShaderStatus("err", msg);
-    toast(msg, "err");
-  }
-}
-
-async function pickShader(id) {
-  const shader = String(id || "");
-  try {
-    const res = await Bivir.call("config.set_shader", { shader: shader });
-    if (res && res.config) S.config = res.config;
-    S.shaderStatus = null;
-    const applied = applyShaderBackground(true);
-    if (shader && applied && applied.error) {
-      S.shaderStatus = { kind: "err", text: t("shader.compileFailed", { error: applied.error }) };
-    }
-    renderSettingsBody(false);
-    if (shader && applied && !applied.error) toast(t("shader.applied"), "ok", 1800);
-  } catch (err) {
-    toast(localizeError(cleanErr(err)), "err");
-    renderSettingsBody(false);
-  }
-}
-
-async function removeShader(id) {
-  if (!id) return;
-  try {
-    const res = await Bivir.call("config.remove_shader", { id: id });
-    if (res && res.config) S.config = res.config;
-    S.shaderStatus = null;
-    applyShaderBackground(true);
-    renderSettingsBody(false);
-  } catch (err) {
-    toast(localizeError(cleanErr(err)), "err");
-    renderSettingsBody(false);
   }
 }
 
@@ -1324,7 +1186,7 @@ function customEditorHtml() {
         (hasBg ? '<button class="btn small ghost" type="button" data-action="bg-clear">' + icon("trash", 13) + esc(t("theme.bgRemove")) + '</button>' : '') +
       '</div>' +
     '</div>' +
-    '<input type="file" id="bg-file" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif">' +
+    '<input type="file" id="bg-file" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.mp4,.webm">' +
   '</div>';
   return '<div class="custom-editor">' +
     '<div class="custom-editor-head">' +
@@ -1582,13 +1444,51 @@ function paletteFromImage(url) {
   });
 }
 
+function paletteFromVideo(url) {
+  return new Promise(function (resolve) {
+    let done = false;
+    const v = document.createElement("video");
+    const finish = function (val) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { v.removeAttribute("src"); v.load(); } catch (_) { /* ignore */ }
+      resolve(val);
+    };
+    const timer = setTimeout(function () { finish(null); }, 7000);
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = "auto";
+    v.onloadeddata = function () {
+      try {
+        const size = 64;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(v, 0, 0, size, size);
+        finish(computePaletteFromPixels(ctx.getImageData(0, 0, size, size).data));
+      } catch (_) {
+        finish(null);
+      }
+    };
+    v.onerror = function () { finish(null); };
+    v.src = url;
+  });
+}
+
+function paletteFromBackground(url, kind) {
+  return bgIsVideo(url, kind) ? paletteFromVideo(url) : paletteFromImage(url);
+}
+
 async function adaptColorsToBackground() {
-  const url = S.background && S.background.url;
+  const bg = S.background || {};
+  const url = bg.url;
   if (!url) {
     toast(t("theme.adaptNoBg"), "info");
     return;
   }
-  const adapted = await paletteFromImage(url);
+  const adapted = await paletteFromBackground(url, bg.kind);
   if (!adapted) {
     toast(t("theme.adaptFailed"), "err");
     return;
@@ -1608,13 +1508,30 @@ async function adaptColorsToBackground() {
   toast(t("theme.adaptedToast"), "ok", 2400);
 }
 
+function backgroundFileIsVideo(file) {
+  const type = String((file && file.type) || "").toLowerCase();
+  if (/^video\//.test(type)) return true;
+  if (/^image\//.test(type)) return false;
+  return /\.(mp4|webm)$/i.test(String((file && file.name) || ""));
+}
+
+function backgroundFileAllowed(file, video) {
+  const type = String((file && file.type) || "").toLowerCase();
+  const name = String((file && file.name) || "").toLowerCase();
+  const generic = !type || type === "application/octet-stream";
+  if (video) return type === "video/mp4" || type === "video/webm" || (generic && /\.(mp4|webm)$/.test(name));
+  return /^image\/(png|jpeg|webp|gif)$/.test(type) || (generic && /\.(png|jpe?g|webp|gif)$/.test(name));
+}
+
 async function uploadBackgroundFile(file) {
   if (!file) return;
-  if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type || "")) {
+  const video = backgroundFileIsVideo(file);
+  if (!backgroundFileAllowed(file, video)) {
     toast(t("theme.bgBadType"), "err");
     return;
   }
-  if (file.size > 12 * 1024 * 1024) {
+  const maxBytes = video ? 50 * 1024 * 1024 : 12 * 1024 * 1024;
+  if (file.size > maxBytes) {
     toast(t("theme.bgTooBig"), "err");
     return;
   }
@@ -1623,12 +1540,20 @@ async function uploadBackgroundFile(file) {
     toast(t("theme.bgUploading"), "info", 1500);
     const res = await Bivir.call("background.set", { data_url: dataUrl, name: file.name || "background" });
     if (res && res.config) S.config = res.config;
+    const ct = (res && res.config && res.config.custom_theme) || {};
+    let url = (res && res.url) || "";
+    if (!url) {
+      await ensureBackgroundLoaded(true);
+      url = S.background.url || "";
+    }
     S.background = {
-      url: res && res.background_url ? res.background_url : dataUrl,
-      name: (res && res.config && res.config.custom_theme && res.config.custom_theme.background_name) || file.name || "",
-      file: (res && res.config && res.config.custom_theme && res.config.custom_theme.background_image) || "",
+      url: url,
+      name: ct.background_name || file.name || "",
+      file: ct.background_image || bgFileName(),
+      kind: (res && res.kind) || (video ? "video" : "image"),
       pending: false,
     };
+    applyBackgroundLayer();
     let switched = false;
     if (S.config.theme !== "custom") {
       S.config.theme = "custom";
@@ -1648,7 +1573,7 @@ async function uploadBackgroundFile(file) {
     applyBackgroundLayer();
     if (switched) renderTopbar();
     renderSettingsBody(false);
-    const adapted = await paletteFromImage(S.background.url);
+    const adapted = await paletteFromBackground(S.background.url, S.background.kind);
     if (adapted) {
       const ct = S.config.custom_theme || (S.config.custom_theme = {});
       Object.assign(ct, adapted);
@@ -1670,7 +1595,7 @@ async function clearCustomBackground() {
       S.config = res.config;
       void keep;
     }
-    S.background = { url: "", name: "", file: "", pending: false };
+    S.background = { url: "", name: "", file: "", kind: "", pending: false };
     applyBackgroundLayer();
     if (ui.settings) renderSettingsBody(false);
     toast(t("toast.bgRemoved"), "ok", 2200);
@@ -1682,19 +1607,43 @@ async function clearCustomBackground() {
 function afterBaseModalsRendered() {
   const prev = document.getElementById("bg-preview");
   if (!prev) return;
-  const apply = function (url) {
+  const apply = function (bg) {
     const el = document.getElementById("bg-preview");
-    if (!el) return;
-    if (url) {
-      el.style.backgroundImage = 'url("' + url.replace(/"/g, "%22") + '")';
+    if (!el || !bg || !bg.url) return;
+    if (bgIsVideo(bg.url, bg.kind)) {
+      el.style.backgroundImage = "";
+      el.innerHTML = "";
+      const v = document.createElement("video");
+      v.className = "bg-preview-video";
+      v.muted = true;
+      v.loop = true;
+      v.playsInline = true;
+      v.autoplay = true;
+      v.preload = "auto";
+      v.setAttribute("muted", "");
+      v.setAttribute("playsinline", "");
+      v.setAttribute("aria-hidden", "true");
+      v.src = bg.url;
+      el.appendChild(v);
+      if (prefersReducedMotion()) {
+        try { v.pause(); } catch (_) { /* ignore */ }
+      } else {
+        try {
+          const p = v.play();
+          if (p && p.catch) p.catch(function () { /* ignore */ });
+        } catch (_) { /* ignore */ }
+      }
+      el.classList.add("show");
+    } else {
+      el.style.backgroundImage = 'url("' + bg.url.replace(/"/g, "%22") + '")';
       el.classList.add("show");
       el.innerHTML = "";
     }
   };
   if (S.background && S.background.url && S.background.file === bgFileName()) {
-    apply(S.background.url);
+    apply(S.background);
   } else if (bgFileName()) {
-    ensureBackgroundLoaded(false).then(function (url) { apply(url); });
+    ensureBackgroundLoaded(false).then(function (url) { if (url) apply(S.background); });
   }
 }
 
