@@ -63,6 +63,12 @@ func startBackgroundServer(dir string) (*backgroundServer, error) {
 		w.Header().Set("Content-Type", mime)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// The app UI is rendered from an in-memory about:blank document (null
+		// origin), so palette extraction draws these files into a canvas with
+		// crossOrigin="anonymous". Without CORS the canvas gets tainted and
+		// getImageData() fails, breaking image/video color adaptation.
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 		http.ServeFile(w, r, full)
 	})
 	bs.srv = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}

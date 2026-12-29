@@ -293,13 +293,24 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 	if boot.Config.PermissionMode != "ask" || boot.Config.AlwaysAllow == nil {
 		t.Fatalf("unexpected permission config: %+v", boot.Config)
 	}
-	if len(boot.Providers) != 12 {
-		t.Fatalf("providers = %d, want 12", len(boot.Providers))
+	if len(boot.Providers) != 16 {
+		t.Fatalf("providers = %d, want 16", len(boot.Providers))
 	}
+	freeProviders := map[string]bool{}
 	for _, p := range boot.Providers {
 		if p.ID == "demo" {
 			t.Fatalf("offline demo provider still listed: %+v", p)
 		}
+		switch p.ID {
+		case "kilo", "pollinations", "freeai", "flm":
+			if p.NeedsKey || !p.Configured || len(p.Models) == 0 {
+				t.Fatalf("free provider %s should be ready without a key: %+v", p.ID, p)
+			}
+			freeProviders[p.ID] = true
+		}
+	}
+	if len(freeProviders) != 4 {
+		t.Fatalf("free providers missing: %+v", freeProviders)
 	}
 	if !boot.Current.Draft || boot.Current.Provider != "" || boot.Current.Model != "" {
 		t.Fatalf("unexpected current view: %+v", boot.Current)
@@ -440,6 +451,21 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 	}
 	if code, ctype, body := fetchBackground(bgSet.URL); code != 200 || ctype != "image/png" || string(body) != string(pngBytes) {
 		t.Fatalf("served background mismatch: code=%d type=%q len=%d", code, ctype, len(body))
+	}
+	// Canvas palette extraction reads pixels from the null-origin UI document,
+	// so the background server must allow anonymous cross-origin fetches.
+	corsReq, err := http.NewRequest("GET", bgSet.URL, nil)
+	if err != nil {
+		t.Fatalf("background CORS request: %v", err)
+	}
+	corsReq.Header.Set("Origin", "null")
+	corsResp, err := http.DefaultClient.Do(corsReq)
+	if err != nil {
+		t.Fatalf("GET background with Origin: %v", err)
+	}
+	_ = corsResp.Body.Close()
+	if corsResp.StatusCode != 200 || corsResp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("background CORS headers: code=%d allow-origin=%q", corsResp.StatusCode, corsResp.Header.Get("Access-Control-Allow-Origin"))
 	}
 	bgFile := bgSet.Config.CustomTheme.BackgroundImage
 	if bgFile == "" || bgSet.Config.CustomTheme.BackgroundName != "bg.png" {

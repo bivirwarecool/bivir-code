@@ -15,10 +15,9 @@ const SETTINGS_TABS = [
 function settingsTabLabel(id) { return t("settings.tab." + id); }
 
 function newSettingsState(tab) {
-  const first = S.providers.length ? S.providers[0].id : "";
   return {
     tab: tab || "providers",
-    providerId: first,
+    errors: {},
     drafts: {},
     modelsDraft: {},
     saving: "",
@@ -26,7 +25,6 @@ function newSettingsState(tab) {
     searching: {},
     searchResults: {},
     keyBusy: "",
-    error: "",
     testResult: null,
     skills: {
       createOpen: false,
@@ -82,27 +80,35 @@ function openSettings(tab, opts) {
   ui.project = null;
   const valid = SETTINGS_TABS.some(function (x) { return x.id === tab; });
   const nextTab = valid ? tab : "providers";
+  const targetId = nextTab === "providers" && opts && opts.providerId && providerById(opts.providerId) ? opts.providerId : "";
   if (!ui.settings) ui.settings = newSettingsState(nextTab);
   else ui.settings.tab = nextTab;
-  if (opts && opts.providerId) ui.settings.providerId = opts.providerId;
   if (nextTab === "skills" && opts && opts.create) ui.settings.skills.createOpen = true;
-  if (nextTab === "providers" && !providerById(ui.settings.providerId) && S.providers.length) {
-    ui.settings.providerId = S.providers[0].id;
-  }
-  ui.settings.error = "";
+  if (!ui.settings.errors) ui.settings.errors = {};
+  ui.settings.errors = {};
+  if (!ui.providerCollapsed) ui.providerCollapsed = { settings: {}, pp: {} };
+  ui.providerCollapsed.settings = {};
+  if (targetId) providerSetCollapsed("settings", targetId, false);
   renderBaseModals();
   focusEl(".settings .modal-head .icon-btn");
-  if (nextTab === "providers") settingsMaybeAutoSearch(ui.settings.providerId, 180);
+  if (nextTab === "providers") {
+    for (const p of S.providers) settingsMaybeAutoSearch(p.id, 180, p.id === targetId);
+    if (targetId) revealProviderSection("prov-section-", targetId);
+  }
   if (nextTab === "about") checkForUpdate(false);
 }
 
 function switchSettingsTab(tab) {
   if (!ui.settings || !SETTINGS_TABS.some(function (x) { return x.id === tab; })) return;
   ui.settings.tab = tab;
-  ui.settings.error = "";
+  if (!ui.settings.errors) ui.settings.errors = {};
+  ui.settings.errors = {};
   if (tab === "about") checkForUpdate(false);
   renderBaseModals();
   focusEl(".settings .settings-tab.active");
+  if (tab === "providers") {
+    for (const p of S.providers) settingsMaybeAutoSearch(p.id, 180, false);
+  }
 }
 
 function settingsOverlayHtml() {
@@ -212,6 +218,67 @@ function ensureDraft(p) {
   return d;
 }
 
+function setProviderError(id, message) {
+  const st = ui.settings;
+  if (!st) return;
+  if (!st.errors) st.errors = {};
+  if (message) st.errors[id] = message;
+  else delete st.errors[id];
+}
+
+function revealProviderSection(prefix, id, focusSelector) {
+  if (!id) return;
+  setTimeout(function () {
+    const el = document.getElementById(prefix + id);
+    if (!el) return;
+    if (el.scrollIntoView) {
+      try { el.scrollIntoView({ block: "start" }); }
+      catch (_) { try { el.scrollIntoView(); } catch (_) { /* ignore */ } }
+    }
+    el.classList.add("flash");
+    setTimeout(function () { el.classList.remove("flash"); }, 1500);
+    if (focusSelector) {
+      const f = document.querySelector(focusSelector);
+      if (f && f.focus) {
+        try { f.focus({ preventScroll: true }); } catch (_) { try { f.focus(); } catch (_) { /* ignore */ } }
+      }
+    }
+  }, 70);
+}
+
+function providerIsCollapsed(ns, id) {
+  const map = ui.providerCollapsed && ui.providerCollapsed[ns];
+  return !!(map && map[id]);
+}
+
+function providerSetCollapsed(ns, id, collapsed) {
+  if (!ui.providerCollapsed) ui.providerCollapsed = { settings: {}, pp: {} };
+  if (!ui.providerCollapsed[ns]) ui.providerCollapsed[ns] = {};
+  if (collapsed) ui.providerCollapsed[ns][id] = true;
+  else delete ui.providerCollapsed[ns][id];
+}
+
+function focusProviderToggle(selector) {
+  const el = document.querySelector(selector);
+  if (!el || !el.focus) return;
+  try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (_) { /* ignore */ } }
+}
+
+function providerToggleCollapsed(ns, id) {
+  if (!id) return;
+  if (ns === "settings") {
+    if (!ui.settings) return;
+    providerSetCollapsed("settings", id, !providerIsCollapsed("settings", id));
+    renderSettingsBody(false);
+    focusProviderToggle("#prov-section-" + id + " .prov-section-head");
+  } else if (ns === "pp") {
+    if (!ui.providerPicker) return;
+    providerSetCollapsed("pp", id, !providerIsCollapsed("pp", id));
+    renderProviderPickerDetail();
+    focusProviderToggle("#pp-section-" + id + " .pp-head");
+  }
+}
+
 function providerModelsHtml(p) {
   const presetSet = {}, customSet = {}, liveSet = {};
   for (const m of (p.preset_models || [])) presetSet[m] = true;
@@ -234,7 +301,7 @@ function providerModelsHtml(p) {
   }
   const modelDraft = ui.settings.modelsDraft[p.id] || "";
   const addForm = '<div class="model-add">' +
-      '<input class="input" id="model-add-input" type="text" data-provider-field="model" data-id="' + esc(p.id) + '" value="' + esc(modelDraft) + '" placeholder="' + esc(t("provider.models.addPh")) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("provider.models.addAria")) + '">' +
+      '<input class="input" id="model-add-input-' + esc(p.id) + '" type="text" data-provider-field="model" data-id="' + esc(p.id) + '" value="' + esc(modelDraft) + '" placeholder="' + esc(t("provider.models.addPh")) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("provider.models.addAria")) + '">' +
       '<button class="btn small" type="button" data-action="provider-add-model" data-id="' + esc(p.id) + '">' + icon("plus", 13) + esc(t("common.add")) + '</button>' +
     '</div>';
   const count = (p.models || []).length;
@@ -248,11 +315,10 @@ function providerModelsHtml(p) {
 function providerDetailHtml(p) {
   const draft = ensureDraft(p);
   const isTesting = ui.settings.testing === p.id;
-  let html = '<div class="prov-detail">';
-  html += '<div class="pd-head"><h3 class="pd-name">' + esc(p.name) + '</h3>' +
-    '<span class="pd-kind">' + esc(providerKindLabel(p)) + '</span></div>';
-  if (ui.settings.error) {
-    html += '<div class="form-error">' + icon("alert", 15) + '<span>' + esc(ui.settings.error) + '</span></div>';
+  const err = (ui.settings.errors && ui.settings.errors[p.id]) || "";
+  let html = '';
+  if (err) {
+    html += '<div class="form-error prov-error">' + icon("alert", 15) + '<span>' + esc(err) + '</span></div>';
   }
   html += providerStatusBlock(p, ui.settings.testResult && ui.settings.testResult.id === p.id ? ui.settings.testResult : null, isTesting);
 
@@ -268,9 +334,9 @@ function providerDetailHtml(p) {
   const basePh = p.id === "custom" ? "https://api.example.com/v1" : (p.default_base_url || "https://…");
 
   html += '<div class="pd-card"><div class="pd-card-title">' + icon("key", 14) + esc(t("provider.connect.title")) + '</div>';
-  html += '<div class="field"><label for="prov-key">' + esc(p.needs_key ? t("provider.apiKey") : t("provider.apiKeyOptional")) + '</label>' +
+  html += '<div class="field"><label for="prov-key-' + esc(p.id) + '">' + esc(p.needs_key ? t("provider.apiKey") : t("provider.apiKeyOptional")) + '</label>' +
     '<div class="input-wrap">' +
-      '<input class="input mono" id="prov-key" type="' + (draft.showKey ? "text" : "password") + '" data-provider-field="api_key" data-id="' + esc(p.id) + '" value="' + esc(draft.api_key) + '" placeholder="' + esc(keyPlaceholder) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("provider.apiKey")) + '">' +
+      '<input class="input mono" id="prov-key-' + esc(p.id) + '" type="' + (draft.showKey ? "text" : "password") + '" data-provider-field="api_key" data-id="' + esc(p.id) + '" value="' + esc(draft.api_key) + '" placeholder="' + esc(keyPlaceholder) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("provider.apiKey")) + '">' +
       '<button class="eye-btn" type="button" data-action="provider-toggle-key" data-id="' + esc(p.id) + '" title="' + esc(draft.showKey ? t("provider.hideKey") : t("provider.showKey")) + '" aria-label="' + esc(draft.showKey ? t("provider.hideKey") : t("provider.showKey")) + '">' + icon(draft.showKey ? "eye-off" : "eye", 16) + '</button>' +
     '</div>' +
     '<div class="key-add-line">' +
@@ -280,8 +346,8 @@ function providerDetailHtml(p) {
     savedKeysHtml(p, "settings") +
     '</div>';
 
-  html += '<div class="field"><label for="prov-base">Base URL</label>' +
-    '<input class="input mono" id="prov-base" type="text" data-provider-field="base_url" data-id="' + esc(p.id) + '" value="' + esc(draft.base_url) + '" placeholder="' + esc(basePh) + '" autocomplete="off" spellcheck="false" aria-label="Base URL"></div>';
+  html += '<div class="field"><label for="prov-base-' + esc(p.id) + '">Base URL</label>' +
+    '<input class="input mono" id="prov-base-' + esc(p.id) + '" type="text" data-provider-field="base_url" data-id="' + esc(p.id) + '" value="' + esc(draft.base_url) + '" placeholder="' + esc(basePh) + '" autocomplete="off" spellcheck="false" aria-label="Base URL"></div>';
 
   html += '<div class="pd-actions">' +
     '<button class="btn primary" type="button" data-action="provider-save" data-id="' + esc(p.id) + '"' + ((busy || testing) ? ' disabled' : '') + '>' +
@@ -293,30 +359,35 @@ function providerDetailHtml(p) {
     (p.docs ? '<button class="btn ghost" type="button" data-action="provider-docs" data-url="' + esc(p.docs) + '" title="' + esc(p.docs) + '">' + icon("external", 14) + esc(t("provider.docs")) + '</button>' : '') +
     (p.key_source === "config" ? '<button class="btn ghost" type="button" data-action="provider-clear-key" data-id="' + esc(p.id) + '" title="' + esc(t("provider.clearKeyTitle")) + '">' + icon("trash", 14) + esc(keyCount > 1 ? t("keys.clearAll") : t("provider.clearKey")) + '</button>' : '') +
   '</div>';
-  html += '<div id="draft-search-zone">' + draftSearchResultHtml(p, "settings", searching, sres) + '</div>';
+  html += '<div id="' + esc(draftSearchZoneId("settings", p.id)) + '">' + draftSearchResultHtml(p, "settings", searching, sres) + '</div>';
   html += '</div>';
   html += providerModelsHtml(p);
-  html += '</div>';
   return html;
 }
 
 function providersPaneHtml() {
   if (!S.providers.length) {
-    return '<div class="settings-pane"><div class="skills-empty">' + esc(t("provider.none")) + '</div></div>';
+    return '<div class="settings-pane pane-providers"><div class="skills-empty">' + esc(t("provider.none")) + '</div></div>';
   }
-  if (!providerById(ui.settings.providerId)) ui.settings.providerId = S.providers[0].id;
-  const activeId = ui.settings.providerId;
-  let list = "";
+  let html = '<div class="settings-pane pane-providers"><div class="prov-stack">';
   for (const p of S.providers) {
     const dotCls = p.err ? "err" : ((p.configured || p.testing) ? "on" : "");
-    list += '<button class="prov-item' + (p.id === activeId ? " active" : "") + '" type="button" data-action="provider-select" data-id="' + esc(p.id) + '">' +
-      '<span class="prov-dot ' + dotCls + (p.testing ? " pulse" : "") + '"></span>' +
-      '<span class="prov-item-text"><span class="prov-item-name">' + esc(p.name) + '</span><span class="prov-item-meta">' + esc(ppItemMeta(p)) + '</span></span>' +
-    '</button>';
+    const isCurrent = !!(S.cur && S.cur.provider === p.id);
+    const collapsed = providerIsCollapsed("settings", p.id);
+    html += '<section class="prov-section' + (collapsed ? " collapsed" : "") + '" id="prov-section-' + esc(p.id) + '" data-provider="' + esc(p.id) + '">' +
+      '<button class="prov-section-head" type="button" data-action="provider-toggle" data-ns="settings" data-id="' + esc(p.id) + '" aria-expanded="' + (collapsed ? "false" : "true") + '" aria-controls="prov-body-' + esc(p.id) + '">' +
+        '<span class="prov-chev">' + icon(collapsed ? "chevron-right" : "chevron-down", 15) + '</span>' +
+        '<span class="prov-dot ' + dotCls + (p.testing ? " pulse" : "") + '"></span>' +
+        '<span class="prov-section-name">' + esc(p.name) + '</span>' +
+        '<span class="pd-kind">' + esc(providerKindLabel(p)) + '</span>' +
+        (isCurrent ? '<span class="pp-now">' + icon("check", 12) + esc(t("pp.currentTag")) + '</span>' : '') +
+        '<span class="prov-section-meta">' + esc(ppItemMeta(p)) + '</span>' +
+      '</button>' +
+      '<div class="prov-section-body" id="prov-body-' + esc(p.id) + '"' + (collapsed ? ' hidden' : '') + '>' + providerDetailHtml(p) + '</div>' +
+    '</section>';
   }
-  const p = providerById(activeId);
-  return '<div class="prov-layout"><div class="prov-list" role="tablist" aria-label="' + esc(t("provider.listAria")) + '">' + list + '</div>' +
-    (p ? providerDetailHtml(p) : '') + '</div>';
+  html += '</div></div>';
+  return html;
 }
 
 async function saveProviderDraft(id) {
@@ -325,7 +396,7 @@ async function saveProviderDraft(id) {
   if (ui.settings.saving) return;
   const draft = ensureDraft(p);
   ui.settings.saving = id;
-  ui.settings.error = "";
+  setProviderError(id, "");
   ui.settings.testResult = null;
   renderSettingsBody(false);
   try {
@@ -335,13 +406,14 @@ async function saveProviderDraft(id) {
     if (ui.settings.searchResults) delete ui.settings.searchResults[id];
     if (ui.settings.searching) delete ui.settings.searching[id];
     ui.settings.saving = "";
+    setProviderError(id, "");
     renderSettingsBody(false);
     renderTopbar();
     toast(t("toast.savedSearching"), "info", 2200);
     if (ui.settings) testProvider(id);
   } catch (err) {
     ui.settings.saving = "";
-    ui.settings.error = err.message;
+    setProviderError(id, err.message);
     renderSettingsBody(false);
   }
 }
@@ -351,7 +423,7 @@ async function testProvider(id) {
   const p = providerById(id);
   if (!p) return;
   if (ui.settings.testing) return;
-  ui.settings.error = "";
+  setProviderError(id, "");
   ui.settings.testResult = null;
   const draft = ensureDraft(p);
   const payload = { id: id, api_key: draft.api_key, base_url: draft.base_url };
@@ -371,7 +443,7 @@ async function testProvider(id) {
     if (cur) cur.testing = false;
     if (!ui.settings) { toast(err.message, "err"); return; }
     ui.settings.testing = "";
-    ui.settings.error = err.message;
+    setProviderError(id, err.message);
     renderSettingsBody(false);
   }
 }
@@ -379,7 +451,7 @@ async function testProvider(id) {
 async function clearProviderKey(id) {
   if (ui.settings.saving || ui.settings.testing) return;
   ui.settings.saving = id;
-  ui.settings.error = "";
+  setProviderError(id, "");
   ui.settings.testResult = null;
   renderSettingsBody(false);
   try {
@@ -394,7 +466,7 @@ async function clearProviderKey(id) {
     toast(t("toast.keyCleared", { provider: providerDisplayName(id) }), "ok", 2400);
   } catch (err) {
     ui.settings.saving = "";
-    ui.settings.error = err.message;
+    setProviderError(id, err.message);
     renderSettingsBody(false);
   }
 }
@@ -403,21 +475,21 @@ async function addProviderModel(id) {
   if (!ui.settings) return;
   const model = String(ui.settings.modelsDraft[id] || "").trim();
   if (!model) {
-    ui.settings.error = t("provider.models.enterName");
+    setProviderError(id, t("provider.models.enterName"));
     renderSettingsBody(false);
-    focusEl("#model-add-input");
+    focusEl("#model-add-input-" + id);
     return;
   }
   try {
     const res = await Bivir.call("providers.add_model", { id: id, model: model });
     if (res && Array.isArray(res.providers)) S.providers = res.providers;
     ui.settings.modelsDraft[id] = "";
-    ui.settings.error = "";
+    setProviderError(id, "");
     renderSettingsBody(false);
     toast(t("toast.modelAdded", { model: model }), "ok", 2200);
-    focusEl("#model-add-input");
+    focusEl("#model-add-input-" + id);
   } catch (err) {
-    ui.settings.error = err.message;
+    setProviderError(id, err.message);
     renderSettingsBody(false);
   }
 }
@@ -427,11 +499,11 @@ async function removeProviderModel(id, model) {
   try {
     const res = await Bivir.call("providers.remove_model", { id: id, model: model });
     if (res && Array.isArray(res.providers)) S.providers = res.providers;
-    ui.settings.error = "";
+    setProviderError(id, "");
     renderSettingsBody(false);
     toast(t("toast.modelRemoved", { model: model }), "ok", 2200);
   } catch (err) {
-    ui.settings.error = err.message;
+    setProviderError(id, err.message);
     renderSettingsBody(false);
   }
 }
@@ -440,61 +512,67 @@ async function providerSearch(id, opts) {
   opts = opts || {};
   const st = ui.settings;
   if (!st) return;
-  const p = providerById(id || st.providerId);
+  if (!id) return;
+  const p = providerById(id);
   if (!p) return;
   if (!st.searching) st.searching = {};
   if (!st.searchResults) st.searchResults = {};
   if (st.searching[p.id]) return;
   const draft = ensureDraft(p);
-  st.error = "";
+  setProviderError(p.id, "");
   if (p.id === "custom" && !String(draft.base_url || "").trim()) {
     if (!opts.auto) {
-      st.error = t("provider.errCustomBase");
+      setProviderError(p.id, t("provider.errCustomBase"));
       renderSettingsBody(false);
-      focusEl("#prov-base");
+      focusEl("#prov-base-" + p.id);
     }
     return;
   }
   if (p.needs_key && !String(draft.api_key || "").trim() && !p.has_key) {
     if (!opts.auto) {
-      st.error = t("provider.keyNeeded");
+      setProviderError(p.id, t("provider.keyNeeded"));
       renderSettingsBody(false);
-      focusEl("#prov-key");
+      focusEl("#prov-key-" + p.id);
     }
     return;
   }
-  st.searching[p.id] = true;
+  st.searching[p.id] = opts.silent ? "silent" : (opts.auto ? "auto" : true);
   delete st.searchResults[p.id];
-  if (st.tab === "providers" && st.providerId === p.id) { providerUpdateSearchUI(); draftSearchScrollIntoView(); }
+  if (st.tab === "providers") {
+    providerUpdateSearchUI(p.id);
+    if (!opts.silent) draftSearchScrollIntoView("settings", p.id);
+  }
   try {
     await Bivir.call("providers.search", { id: p.id, api_key: draft.api_key, base_url: draft.base_url });
   } catch (err) {
     if (ui.settings === st) {
       delete st.searching[p.id];
       st.searchResults[p.id] = { ok: false, models: [], error: err.message };
-      if (st.tab === "providers" && st.providerId === p.id) providerUpdateSearchUI();
+      if (st.tab === "providers") providerUpdateSearchUI(p.id);
     }
   }
 }
 
-function settingsMaybeAutoSearch(id, delay) {
+function settingsMaybeAutoSearch(id, delay, allowLocal) {
   const st = ui.settings;
   if (!st || st.tab !== "providers") return;
-  const pid = id || st.providerId;
+  const pid = id;
   const p = providerById(pid);
   if (!p) return;
+  if (p.local && !allowLocal) return;
   if ((p.models || []).length) return;
   const draft = ensureDraft(p);
   if (!ppDraftCanSearch(p, draft)) return;
   if ((st.searching && st.searching[p.id]) || (st.searchResults && st.searchResults[p.id])) return;
   setTimeout(function () {
-    if (ui.settings !== st || st.tab !== "providers" || st.providerId !== p.id) return;
+    if (ui.settings !== st || st.tab !== "providers") return;
     const cur = providerById(p.id);
     if (!cur || (cur.models || []).length) return;
+    if (cur.local && !allowLocal) return;
     const d = ensureDraft(cur);
     if (!ppDraftCanSearch(cur, d)) return;
     if ((st.searching && st.searching[cur.id]) || (st.searchResults && st.searchResults[cur.id])) return;
-    providerSearch(cur.id, { auto: true });
+    providerSearch(cur.id, { auto: true, silent: true });
   }, delay || 160);
 }
 
@@ -505,11 +583,11 @@ async function providerAddKey(id) {
   if (!p) return;
   const draft = ensureDraft(p);
   const key = String(draft.api_key || "").trim();
-  st.error = "";
+  setProviderError(p.id, "");
   if (!key) {
-    st.error = t("keys.enter");
+    setProviderError(p.id, t("keys.enter"));
     renderSettingsBody(false);
-    focusEl("#prov-key");
+    focusEl("#prov-key-" + p.id);
     return;
   }
   st.keyBusy = p.id;
@@ -522,6 +600,7 @@ async function providerAddKey(id) {
     draft.api_key = "";
     draft.showKey = false;
     if (st.searchResults) delete st.searchResults[p.id];
+    setProviderError(p.id, "");
     renderSettingsBody(false);
     renderTopbar();
     if (ui.modelPicker) renderModelPickerList();
@@ -529,7 +608,7 @@ async function providerAddKey(id) {
   } catch (err) {
     if (ui.settings === st) {
       st.keyBusy = "";
-      st.error = err.message;
+      setProviderError(p.id, err.message);
       renderSettingsBody(false);
     }
     toast(err.message, "err");
@@ -544,7 +623,7 @@ async function providerRemoveKey(id, index) {
   const idx = Number(index);
   if (!isFinite(idx) || idx < 0) return;
   st.keyBusy = p.id;
-  st.error = "";
+  setProviderError(p.id, "");
   renderSettingsBody(false);
   try {
     const res = await Bivir.call("providers.remove_key", { id: p.id, index: idx });
@@ -552,6 +631,7 @@ async function providerRemoveKey(id, index) {
     if (ui.settings !== st) return;
     st.keyBusy = "";
     if (st.searchResults) delete st.searchResults[p.id];
+    setProviderError(p.id, "");
     renderSettingsBody(false);
     renderTopbar();
     if (ui.modelPicker) renderModelPickerList();
@@ -559,7 +639,7 @@ async function providerRemoveKey(id, index) {
   } catch (err) {
     if (ui.settings === st) {
       st.keyBusy = "";
-      st.error = err.message;
+      setProviderError(p.id, err.message);
       renderSettingsBody(false);
     }
     toast(err.message, "err");
@@ -1425,6 +1505,9 @@ function computePaletteFromPixels(data) {
 function paletteFromImage(url) {
   return new Promise(function (resolve) {
     const img = new Image();
+    // The UI lives in a null-origin document while backgrounds are served from
+    // the loopback server; anonymous CORS keeps the canvas readable.
+    img.crossOrigin = "anonymous";
     img.onload = function () {
       try {
         const size = 64;
@@ -1447,32 +1530,97 @@ function paletteFromImage(url) {
 function paletteFromVideo(url) {
   return new Promise(function (resolve) {
     let done = false;
+    let timer = 0;
     const v = document.createElement("video");
     const finish = function (val) {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      try { v.pause(); } catch (_) { /* ignore */ }
       try { v.removeAttribute("src"); v.load(); } catch (_) { /* ignore */ }
       resolve(val);
     };
-    const timer = setTimeout(function () { finish(null); }, 7000);
+    timer = setTimeout(function () { finish(combine()); }, 15000);
+    // Anonymous CORS is required so drawImage()/getImageData() from the
+    // null-origin UI document can read pixels served by the loopback server.
+    v.crossOrigin = "anonymous";
     v.muted = true;
     v.playsInline = true;
     v.preload = "auto";
-    v.onloadeddata = function () {
+
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const chunks = [];
+    let total = 0;
+
+    const grab = function () {
       try {
-        const size = 64;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
         ctx.drawImage(v, 0, 0, size, size);
-        finish(computePaletteFromPixels(ctx.getImageData(0, 0, size, size).data));
+        const data = ctx.getImageData(0, 0, size, size).data;
+        if (data && data.length) {
+          chunks.push(new Uint8ClampedArray(data));
+          total += data.length;
+        }
+        return true;
       } catch (_) {
-        finish(null);
+        return false;
       }
     };
-    v.onerror = function () { finish(null); };
+    const combine = function () {
+      if (!chunks.length) return null;
+      const merged = new Uint8ClampedArray(total);
+      let off = 0;
+      for (const c of chunks) { merged.set(c, off); off += c.length; }
+      return computePaletteFromPixels(merged);
+    };
+
+    v.onloadeddata = function () {
+      if (done) return;
+      // Always keep the first frame as a fallback even if seeking fails.
+      if (!grab()) { finish(null); return; }
+      const dur = v.duration;
+      if (!isFinite(dur) || dur < 0.25) { finish(combine()); return; }
+      const fractions = [0.18, 0.36, 0.55, 0.74, 0.9];
+      let idx = 0;
+      const next = function () {
+        if (done) return;
+        if (idx >= fractions.length) { finish(combine()); return; }
+        const target = Math.max(0, Math.min(dur - 0.05, dur * fractions[idx]));
+        idx++;
+        let advanced = false;
+        let seekTimer = 0;
+        const onSeeked = function () {
+          if (advanced || done) return;
+          advanced = true;
+          clearTimeout(seekTimer);
+          v.removeEventListener("seeked", onSeeked);
+          grab();
+          next();
+        };
+        v.addEventListener("seeked", onSeeked);
+        seekTimer = setTimeout(function () {
+          if (advanced || done) return;
+          advanced = true;
+          v.removeEventListener("seeked", onSeeked);
+          next();
+        }, 1600);
+        try {
+          v.currentTime = target;
+        } catch (_) {
+          if (!advanced) {
+            advanced = true;
+            clearTimeout(seekTimer);
+            v.removeEventListener("seeked", onSeeked);
+            next();
+          }
+        }
+      };
+      next();
+    };
+    v.onerror = function () { finish(combine()); };
     v.src = url;
   });
 }
@@ -1581,7 +1729,7 @@ async function uploadBackgroundFile(file) {
       await persistCustomColors();
       if (ui.settings) renderSettingsBody(false);
     }
-    toast(t("toast.bgAdded"), "ok", 2800);
+    toast(t(adapted ? "toast.bgAdded" : "theme.bgAdded"), "ok", adapted ? 2800 : 2400);
   } catch (err) {
     toast(localizeError(cleanErr(err)), "err");
   }

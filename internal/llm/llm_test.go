@@ -21,11 +21,20 @@ func TestCatalog(t *testing.T) {
 	if list[0].ID != "anthropic" {
 		t.Fatalf("anthropic should be first, got %q", list[0].ID)
 	}
-	for _, id := range []string{"anthropic", "openai", "gemini", "openrouter", "deepseek", "xai", "groq", "mistral", "together", "ollama", "lmstudio", "custom"} {
+	for _, id := range []string{"anthropic", "openai", "gemini", "openrouter", "deepseek", "xai", "groq", "mistral", "together", "ollama", "lmstudio", "custom", "kilo", "pollinations", "freeai", "flm"} {
 		p, ok := PresetByID(id)
 		if !ok || p.ID != id || p.Kind == "" || p.Name == "" {
 			t.Errorf("preset %q missing or incomplete: %+v ok=%v", id, p, ok)
 		}
+	}
+	for _, id := range []string{"kilo", "pollinations", "freeai", "flm"} {
+		p, _ := PresetByID(id)
+		if p.NeedsKey || p.BaseURL == "" || len(p.Models) == 0 {
+			t.Errorf("free preset %q must be keyless with built-in models: %+v", id, p)
+		}
+	}
+	if p, _ := PresetByID("openrouter"); len(p.Models) == 0 {
+		t.Error("openrouter should include built-in free models")
 	}
 	if _, ok := PresetByID("nope"); ok {
 		t.Error("unknown preset should not resolve")

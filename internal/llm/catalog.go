@@ -44,7 +44,60 @@ var presets = []Preset{
 	{
 		ID: "openrouter", Name: "OpenRouter", Kind: "openai",
 		EnvKey: "OPENROUTER_API_KEY", BaseURL: "https://openrouter.ai/api/v1", NeedsKey: true,
+		Models: []string{
+			"z-ai/glm-5.3:free",
+			"~z-ai/glm-latest:free",
+			"nvidia/nemotron-3.5-super-vl:free",
+			"nvidia/nemotron-3.5-lightning:free",
+			"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+			"prime-intellect/intellect-4:free",
+			"~recursive/flint-latest:free",
+			"recursive/flint-v1.1:free",
+			"scaledown/toolcall:free",
+			"liquid/lfm-3-1.7b:free",
+			"particle-ai/particle-1:free",
+			"google/gemma-4-26b-a4b-it:free",
+			"google/gemma-4-31b-it:free",
+			"openrouter/free",
+		},
 		Docs: "https://openrouter.ai/keys",
+	},
+	// Keyless free providers: no API key is needed, so a fresh install can
+	// pick a model and start vibe coding immediately. An optional key can be
+	// added in Settings to lift per-IP limits or use personal quotas.
+	{
+		ID: "kilo", Name: "Kilo AI Gateway", Kind: "openai",
+		BaseURL: "https://ai-gateway.kilo.ai/api/v1", NeedsKey: false,
+		Models: []string{
+			"kilo-auto/free",
+			"upstage/solar-mini-4-5-free",
+			"nvidia/nemotron-3.5-super-vl:free",
+			"nvidia/nemotron-3.5-lightning:free",
+			"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+			"recursive/flint-v1.1:free",
+			"reflection/beam-contributor",
+			"particle-ai/particle-1:free",
+			"liquid/lfm-3-1.7b:free",
+			"openrouter/free",
+			"prime-intellect/intellect-4:free",
+			"scaledown/toolcall:free",
+			"stealth/glyph-cluster",
+		},
+	},
+	{
+		ID: "pollinations", Name: "Pollinations", Kind: "openai",
+		BaseURL: "https://text.pollinations.ai/openai", NeedsKey: false,
+		Models: []string{"openai-fast"},
+	},
+	{
+		ID: "freeai", Name: "Free.ai", Kind: "openai",
+		BaseURL: "https://api.free.ai/v1", NeedsKey: false,
+		Models: []string{"auto-coding", "auto", "auto-reasoning", "auto-fast", "qwen-coder", "qwen3-coder", "deepseek-r1"},
+	},
+	{
+		ID: "flm", Name: "FLM", Kind: "openai",
+		BaseURL: "https://flm.stonech.at/v1", NeedsKey: false,
+		Models: []string{"auto"},
 	},
 	{
 		ID: "deepseek", Name: "DeepSeek", Kind: "openai",

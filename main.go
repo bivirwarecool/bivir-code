@@ -18,7 +18,7 @@ import (
 	"bivir.local/code/internal/store"
 )
 
-const version = "0.2.1"
+const version = "0.2.2"
 
 func usageText() string {
 	return fmt.Sprintf(`bivir code %s — локальный ИИ-агент для работы с кодом

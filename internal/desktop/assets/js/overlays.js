@@ -8,7 +8,8 @@ const ui = {
   popover: null,        // { type: "theme" | "skills", rect }
   settings: null,       // object while the settings window is open
   modelPicker: null,    // small "connect a provider" dialog
-  providerPicker: null, // { providerId, drafts, saving, testing, error, testResult }
+  providerPicker: null, // { providerId, drafts, errors, saving, testing, testResult, searching, searchResults, keyBusy }
+  providerCollapsed: { settings: {}, pp: {} }, // provider id -> true while its section is collapsed
   folderPicker: null,   // { path, name, parent, dirs, roots, places, input, loading, error, busy }
   palette: null,        // { query, active }
   approvalBusy: "",     // approval id currently being sent
@@ -416,11 +417,38 @@ function openModelPicker() {
   ui.settings = null;
   ui.rename = null;
   ui.remove = null;
-  ui.modelPicker = { query: "", active: -1, busy: "", error: "" };
+  ui.modelPicker = { query: "", active: -1, busy: "", error: "", collapsed: {} };
   renderBaseModals();
   renderModelPickerList();
   if (configuredModelCount() > 6) focusEl("#mp-search");
   else focusEl(".model-modal .btn.primary");
+}
+
+function mpIsCollapsed(providerId) {
+  return !!(ui.modelPicker && ui.modelPicker.collapsed && ui.modelPicker.collapsed[providerId]);
+}
+
+function mpFocusGroup(providerId) {
+  const el = document.getElementById("mp-head-" + providerId);
+  if (!el || !el.focus) return;
+  try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (_) { /* ignore */ } }
+}
+
+function mpToggleGroup(providerId) {
+  if (!ui.modelPicker || !providerId) return;
+  const mp = ui.modelPicker;
+  if (!mp.collapsed) mp.collapsed = {};
+  const before = mpFlatItems(mpFilteredGroups()).nav;
+  const activeBefore = mp.active >= 0 ? before[mp.active] : null;
+  if (mp.collapsed[providerId]) delete mp.collapsed[providerId];
+  else mp.collapsed[providerId] = true;
+  const after = mpFlatItems(mpFilteredGroups()).nav;
+  if (activeBefore) {
+    const idx = after.findIndex(function (it) { return it.provider === activeBefore.provider && it.model === activeBefore.model; });
+    mp.active = idx >= 0 ? idx : -1;
+  }
+  renderModelPickerList({ preserveScroll: true });
+  mpFocusGroup(providerId);
 }
 
 function mpFilteredGroups() {
@@ -456,6 +484,7 @@ function mpFlatItems(groups) {
   const items = [];
   for (const g of groups) {
     const p = g.provider;
+    if (mpIsCollapsed(p.id)) continue;
     for (const m of g.models) {
       items.push({
         provider: p.id, model: m, enabled: true,
@@ -487,7 +516,7 @@ function modelPickerOverlayHtml() {
   '</div>';
 }
 
-function renderModelPickerList() {
+function renderModelPickerList(opts) {
   if (!ui.modelPicker) return;
   const list = document.getElementById("mp-list");
   const foot = document.getElementById("mp-foot");
@@ -496,6 +525,8 @@ function renderModelPickerList() {
   const cur = S.cur || {};
   const groups = mpFilteredGroups();
   const flat = mpFlatItems(groups);
+  const preserveScroll = !!(opts && opts.preserveScroll);
+  const prevScrollTop = list.scrollTop;
   if (mp.active < 0 || mp.active >= flat.nav.length) {
     const idx = flat.nav.findIndex(function (it) { return it.current; });
     mp.active = idx >= 0 ? idx : (flat.nav.length ? 0 : -1);
@@ -509,28 +540,38 @@ function renderModelPickerList() {
   } else {
     for (const g of groups) {
       const p = g.provider;
-      html += '<div class="mp-group"><div class="mp-group-head">' +
-        '<span class="mp-prov">' + esc(p.name) + '</span>' +
-        '<span class="mp-state"><span class="dot"></span>' + esc(t("common.configured")) + '</span>' +
-      '</div>';
-      for (const m of g.models) {
-        const isCurrent = cur.provider === p.id && cur.model === m;
-        const isDefault = S.config.default_provider === p.id && S.config.default_model === m;
-        const isActive = !!(activeItem && activeItem.provider === p.id && activeItem.model === m);
-        const navIndex = flat.nav.findIndex(function (it) { return it.provider === p.id && it.model === m; });
-        html += '<button class="mp-item' + (isCurrent ? " current" : "") + (isActive ? " active" : "") + '" type="button" role="option" aria-selected="' + (isCurrent ? "true" : "false") + '" ' +
-          'data-action="mp-select" data-provider="' + esc(p.id) + '" data-model="' + esc(m) + '" data-nav="' + navIndex + '">' +
-          '<span class="mp-name">' + esc(m) + '</span>' +
-          (isDefault ? '<span class="mp-badge def">' + esc(t("mp.defaultBadge")) + '</span>' : '') +
-          (isCurrent ? '<span class="mp-check">' + icon("check", 15) + '</span>' : '') +
-        '</button>';
+      const collapsed = mpIsCollapsed(p.id);
+      html += '<div class="mp-group' + (collapsed ? " collapsed" : "") + '" data-provider="' + esc(p.id) + '">' +
+        '<button class="mp-group-head" id="mp-head-' + esc(p.id) + '" type="button" data-action="mp-toggle-group" data-provider="' + esc(p.id) + '" aria-expanded="' + (collapsed ? "false" : "true") + '" aria-controls="mp-models-' + esc(p.id) + '">' +
+          '<span class="mp-chev">' + icon(collapsed ? "chevron-right" : "chevron-down", 14) + '</span>' +
+          '<span class="mp-prov">' + esc(p.name) + '</span>' +
+          '<span class="mp-state"><span class="dot"></span>' + esc(t("common.configured")) + '</span>' +
+          '<span class="mp-count">' + esc(tp("count.models", g.models.length, { n: fmtInt(g.models.length) })) + '</span>' +
+        '</button>' +
+        '<div class="mp-group-body" id="mp-models-' + esc(p.id) + '"' + (collapsed ? ' hidden' : '') + '>';
+      if (!collapsed) {
+        for (const m of g.models) {
+          const isCurrent = cur.provider === p.id && cur.model === m;
+          const isDefault = S.config.default_provider === p.id && S.config.default_model === m;
+          const isActive = !!(activeItem && activeItem.provider === p.id && activeItem.model === m);
+          const navIndex = flat.nav.findIndex(function (it) { return it.provider === p.id && it.model === m; });
+          html += '<button class="mp-item' + (isCurrent ? " current" : "") + (isActive ? " active" : "") + '" type="button" role="option" aria-selected="' + (isCurrent ? "true" : "false") + '" ' +
+            'data-action="mp-select" data-provider="' + esc(p.id) + '" data-model="' + esc(m) + '" data-nav="' + navIndex + '">' +
+            '<span class="mp-name">' + esc(m) + '</span>' +
+            (isDefault ? '<span class="mp-badge def">' + esc(t("mp.defaultBadge")) + '</span>' : '') +
+            (isCurrent ? '<span class="mp-check">' + icon("check", 15) + '</span>' : '') +
+          '</button>';
+        }
       }
-      html += '</div>';
+      html += '</div></div>';
     }
   }
   list.innerHTML = html;
-  const activeEl = list.querySelector(".mp-item.active");
-  if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: "nearest" });
+  if (preserveScroll) list.scrollTop = prevScrollTop;
+  else {
+    const activeEl = list.querySelector(".mp-item.active");
+    if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: "nearest" });
+  }
 
   const prov = providerById(cur.provider);
   const isDef = cur.provider && cur.model && S.config.default_provider === cur.provider && S.config.default_model === cur.model;
@@ -552,6 +593,7 @@ async function selectModel(provider, model) {
   }
   if ((ui.modelPicker && ui.modelPicker.busy) || (ui.providerPicker && ui.providerPicker.busy)) return;
   if (ui.modelPicker) { ui.modelPicker.busy = "1"; ui.modelPicker.error = ""; }
+  if (ui.providerPicker) ui.providerPicker.busy = true;
   try {
     const res = await Bivir.call("session.set_model", { provider: provider, model: model });
     ui.modelPicker = null;
@@ -563,7 +605,7 @@ async function selectModel(provider, model) {
     focusEl("#input");
   } catch (err) {
     if (ui.modelPicker) { ui.modelPicker.busy = ""; ui.modelPicker.error = err.message; renderModelPickerList(); }
-    if (ui.providerPicker) { ui.providerPicker.busy = false; ui.providerPicker.error = err.message; renderProviderPickerDetail(); }
+    if (ui.providerPicker) { ui.providerPicker.busy = false; ppSetError(ui.providerPicker, provider, err.message); renderProviderPickerDetail(); }
     toast(err.message, "err");
   }
 }
@@ -624,7 +666,7 @@ function onProviderTestResult(msg) {
     if (ui.providerPicker.drafts && ui.providerPicker.drafts[id]) delete ui.providerPicker.drafts[id];
     ui.providerPicker.testing = "";
     ui.providerPicker.testResult = { id: id, ok: !!msg.ok, message: summary };
-    if (ui.providerPicker.providerId === id) renderProviderPickerDetail();
+    renderProviderPickerDetail();
   }
   if (ui.modelPicker) renderModelPickerList();
   toast(providerDisplayName(id) + ": " + summary, msg.ok ? "ok" : "err", 4600);
@@ -654,24 +696,33 @@ function savedKeysHtml(p, ns) {
   '</div>';
 }
 
+function draftSearchBlockId(ns, id) {
+  return "draft-search-block-" + ns + "-" + id;
+}
+
+function draftSearchZoneId(ns, id) {
+  return "draft-search-zone-" + ns + "-" + id;
+}
+
 function draftSearchResultHtml(p, ns, searching, result) {
   if (!p) return "";
   const foundAction = ns === "pp" ? "pp-draft-model" : "prov-draft-model";
+  const blockId = ' id="' + esc(draftSearchBlockId(ns, p.id)) + '"';
   if (searching) {
-    return '<div class="draft-search-block searching" id="draft-search-block">' +
+    return '<div class="draft-search-block searching"' + blockId + '>' +
       '<div class="draft-search-status">' + icon("loader", 14, "spin") + '<span>' + esc(t("pp.searching")) + '</span></div>' +
       '<div class="draft-search-skeleton"><i></i><i></i><i></i></div>' +
     '</div>';
   }
   if (!result) return "";
   if (!result.ok) {
-    return '<div class="draft-search-block" id="draft-search-block">' +
+    return '<div class="draft-search-block"' + blockId + '>' +
       '<div class="form-error">' + icon("alert", 15) + '<span>' + esc(t("pp.searchFailed", { error: localizeError(result.error || t("err.unknown")) })) + '</span></div>' +
     '</div>';
   }
   const models = Array.isArray(result.models) ? result.models : [];
   if (!models.length) {
-    return '<div class="draft-search-block" id="draft-search-block"><div class="pp-note">' + icon("info", 14) + '<span>' + esc(t("pp.searchEmpty")) + '</span></div></div>';
+    return '<div class="draft-search-block"' + blockId + '><div class="pp-note">' + icon("info", 14) + '<span>' + esc(t("pp.searchEmpty")) + '</span></div></div>';
   }
   let rows = "";
   for (const m of models) {
@@ -682,15 +733,16 @@ function draftSearchResultHtml(p, ns, searching, result) {
       '<span class="pp-model-go">' + icon("arrow-right", 14) + '</span>' +
     '</button>';
   }
-  return '<div class="draft-search-block" id="draft-search-block">' +
+  return '<div class="draft-search-block"' + blockId + '>' +
     '<div class="draft-search-head">' + icon("sparkles", 13) + '<span>' + esc(t("pp.foundModels", { n: fmtInt(models.length) })) + '</span></div>' +
     '<div class="pp-models">' + rows + '</div>' +
   '</div>';
 }
 
-function draftSearchScrollIntoView() {
+function draftSearchScrollIntoView(ns, id) {
+  if (!id) return;
   setTimeout(function () {
-    const el = document.getElementById("draft-search-block");
+    const el = document.getElementById(draftSearchBlockId(ns, id));
     if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {} }
   }, 40);
 }
@@ -704,32 +756,32 @@ function ppDraftCanSearch(p, draft) {
   return true;
 }
 
-function ppUpdateSearchUI() {
+function ppUpdateSearchUI(id) {
   const pp = ui.providerPicker;
-  if (!pp) return;
-  const p = providerById(pp.providerId);
+  if (!pp || !id) return;
+  const p = providerById(id);
   if (!p) return;
-  const searching = !!pp.searching[p.id];
-  const sres = pp.searchResults[p.id] || null;
-  const zone = document.getElementById("draft-search-zone");
+  const searching = !!(pp.searching && pp.searching[p.id]);
+  const sres = (pp.searchResults && pp.searchResults[p.id]) || null;
+  const zone = document.getElementById(draftSearchZoneId("pp", p.id));
   if (zone) zone.innerHTML = draftSearchResultHtml(p, "pp", searching, sres);
-  const btn = document.querySelector('#pp-detail [data-action="pp-search"]');
+  const btn = document.querySelector('#pp-section-' + p.id + ' [data-action="pp-search"]');
   if (btn) {
     btn.disabled = (pp.saving === p.id) || searching;
     btn.innerHTML = icon(searching ? "loader" : "search", 15, searching ? "spin" : "") + esc(searching ? t("pp.searching") : t("pp.findModels"));
   }
 }
 
-function providerUpdateSearchUI() {
+function providerUpdateSearchUI(id) {
   const st = ui.settings;
-  if (!st) return;
-  const p = providerById(st.providerId);
+  if (!st || !id) return;
+  const p = providerById(id);
   if (!p) return;
   const searching = !!(st.searching && st.searching[p.id]);
   const sres = (st.searchResults && st.searchResults[p.id]) || null;
-  const zone = document.getElementById("draft-search-zone");
+  const zone = document.getElementById(draftSearchZoneId("settings", p.id));
   if (zone) zone.innerHTML = draftSearchResultHtml(p, "settings", searching, sres);
-  const btn = document.querySelector('#settings-body [data-action="prov-search"]');
+  const btn = document.querySelector('#prov-section-' + p.id + ' [data-action="prov-search"]');
   if (btn) {
     btn.disabled = (st.saving === p.id) || searching;
     btn.innerHTML = icon(searching ? "loader" : "search", 15, searching ? "spin" : "") + esc(searching ? t("pp.searching") : t("pp.findModels"));
@@ -742,12 +794,13 @@ function ppOnFieldChange(id, field) {
   if (field !== "api_key" && field !== "base_url") return;
   const p = providerById(id);
   if (!p) return;
+  if (!pp.searchResults) pp.searchResults = {};
   delete pp.searchResults[id];
   const draft = ppEnsureDraft(p);
   if (ppDraftCanSearch(p, draft)) {
     providerPickerSearch(id, { auto: true });
-  } else if (pp.providerId === id) {
-    ppUpdateSearchUI();
+  } else {
+    ppUpdateSearchUI(id);
   }
 }
 
@@ -762,8 +815,8 @@ function providerOnFieldChange(id, field) {
   const draft = ensureDraft(p);
   if (ppDraftCanSearch(p, draft)) {
     providerSearch(id, { auto: true });
-  } else if (st.providerId === id && st.tab === "providers") {
-    providerUpdateSearchUI();
+  } else if (st.tab === "providers") {
+    providerUpdateSearchUI(id);
   }
 }
 
@@ -775,33 +828,28 @@ function onProviderSearchResult(msg) {
     models: Array.isArray(msg.models) ? msg.models.slice() : [],
     error: msg.error || "",
   };
-  const notify = function (was) {
-    if (!was) return;
+  const notify = function (state) {
+    if (!state || state === "silent") return;
     if (result.ok && result.models.length) toast(t("pp.foundModels", { n: fmtInt(result.models.length) }), "ok", 2400);
     else if (!result.ok) toast(t("pp.searchFailed", { error: localizeError(result.error || t("err.unknown")) }), "err", 4200);
   };
   if (ui.providerPicker) {
     const pp = ui.providerPicker;
-    const was = !!pp.searching[id];
-    delete pp.searching[id];
+    const state = pp.searching && pp.searching[id];
+    if (pp.searching) delete pp.searching[id];
+    if (!pp.searchResults) pp.searchResults = {};
     pp.searchResults[id] = result;
-    if (pp.providerId === id) {
-      ppUpdateSearchUI();
-      draftSearchScrollIntoView();
-    }
-    notify(was);
+    ppUpdateSearchUI(id);
+    notify(state);
   }
   if (ui.settings) {
     const st = ui.settings;
-    const was = !!(st.searching && st.searching[id]);
+    const state = st.searching && st.searching[id];
     if (st.searching) delete st.searching[id];
     if (!st.searchResults) st.searchResults = {};
     st.searchResults[id] = result;
-    if (st.tab === "providers" && st.providerId === id) {
-      providerUpdateSearchUI();
-      draftSearchScrollIntoView();
-    }
-    notify(was);
+    if (st.tab === "providers") providerUpdateSearchUI(id);
+    notify(state);
   }
 }
 
@@ -814,19 +862,19 @@ async function applyDraftModel(ns, id, model) {
   if (!draft) return;
   const baseURL = String(draft.base_url || "").trim();
   if (p.id === "custom" && !baseURL) {
-    if (ns === "pp" && pp) { pp.error = t("provider.errCustomBase"); renderProviderPickerDetail(); focusEl("#pp-base"); }
-    else if (st) { st.error = t("provider.errCustomBase"); renderSettingsBody(false); focusEl("#prov-base"); }
+    if (ns === "pp" && pp) { ppSetError(pp, p.id, t("provider.errCustomBase")); renderProviderPickerDetail(); focusEl("#pp-base-" + p.id); }
+    else if (st) { setProviderError(p.id, t("provider.errCustomBase")); renderSettingsBody(false); focusEl("#prov-base-" + p.id); }
     return;
   }
   if (ns === "pp" && pp) {
     if (pp.saving) return;
     pp.saving = p.id;
-    pp.error = "";
+    ppSetError(pp, p.id, "");
     renderProviderPickerDetail();
   } else if (st) {
     if (st.saving) return;
     st.saving = p.id;
-    st.error = "";
+    setProviderError(p.id, "");
     renderSettingsBody(false);
   }
   try {
@@ -838,23 +886,26 @@ async function applyDraftModel(ns, id, model) {
       delete cur.searchResults[p.id];
       delete cur.searching[p.id];
       cur.saving = "";
+      ppSetError(cur, p.id, "");
+      renderProviderPickerDetail();
     } else if (ns === "settings" && ui.settings) {
       const cur = ui.settings;
       delete cur.drafts[p.id];
       if (cur.searchResults) delete cur.searchResults[p.id];
       if (cur.searching) delete cur.searching[p.id];
       cur.saving = "";
+      setProviderError(p.id, "");
       renderSettingsBody(false);
     }
     await selectModel(p.id, model);
   } catch (err) {
     if (ns === "pp" && ui.providerPicker) {
       ui.providerPicker.saving = "";
-      ui.providerPicker.error = err.message;
+      ppSetError(ui.providerPicker, p.id, err.message);
       renderProviderPickerDetail();
     } else if (ns === "settings" && ui.settings) {
       ui.settings.saving = "";
-      ui.settings.error = err.message;
+      setProviderError(p.id, err.message);
       renderSettingsBody(false);
     }
     toast(err.message, "err");
@@ -875,6 +926,17 @@ function preferredModelForProvider(p) {
   return models[0];
 }
 
+function ppSetError(pp, id, message) {
+  if (!pp) return;
+  if (!pp.errors) pp.errors = {};
+  if (message) pp.errors[id] = message;
+  else delete pp.errors[id];
+}
+
+function ppHasError(pp, id) {
+  return (pp && pp.errors && pp.errors[id]) || "";
+}
+
 function openProviderPicker(providerId) {
   closePopover();
   if (ui.palette) ui.palette = null;
@@ -886,13 +948,22 @@ function openProviderPicker(providerId) {
   const curId = S.cur && S.cur.provider ? S.cur.provider : "";
   let active = providerId || curId || (S.providers[0] && S.providers[0].id) || "";
   if (!providerById(active)) active = S.providers.length ? S.providers[0].id : "";
+  if (!ui.providerCollapsed) ui.providerCollapsed = { settings: {}, pp: {} };
+  ui.providerCollapsed.pp = {};
+  if (providerId && active) providerSetCollapsed("pp", active, false);
   ui.providerPicker = {
-    providerId: active, drafts: {}, saving: "", testing: "", error: "", testResult: null,
+    providerId: active, drafts: {}, errors: {}, saving: "", testing: "", testResult: null,
     searching: {}, searchResults: {}, keyBusy: "",
   };
   renderBaseModals();
-  focusEl(".pp-item.active");
-  ppMaybeAutoSearch(active, 180);
+  for (const p of S.providers) ppMaybeAutoSearch(p.id, 180, p.id === active);
+  if (providerId) {
+    revealProviderSection("pp-section-", active);
+  } else {
+    focusEl(".pp-section .pp-model.current") || focusEl(".pp-section .pp-model");
+    const ae = document.activeElement;
+    if (!ae || ae === document.body) focusEl(".modal.provider-modal .modal-head .icon-btn");
+  }
 }
 
 function ppEnsureDraft(p) {
@@ -913,24 +984,26 @@ function ppEnsureDraft(p) {
 
 // ppMaybeAutoSearch kicks off a draft model lookup without saving when the
 // provider can already be queried (env/stored key, local server, etc.) and has
-// no model list yet — so models simply appear when the provider is opened.
-function ppMaybeAutoSearch(id, delay) {
+// no model list yet — so models simply appear for every provider.
+function ppMaybeAutoSearch(id, delay, allowLocal) {
   const pp = ui.providerPicker;
   if (!pp) return;
   const p = providerById(id);
   if (!p) return;
+  if (p.local && !allowLocal) return;
   if ((p.models || []).length) return;
   const draft = ppEnsureDraft(p);
   if (!ppDraftCanSearch(p, draft)) return;
   if (pp.searching[p.id] || pp.searchResults[p.id]) return;
   setTimeout(function () {
-    if (ui.providerPicker !== pp || pp.providerId !== p.id) return;
+    if (ui.providerPicker !== pp) return;
     const cur = providerById(p.id);
     if (!cur || (cur.models || []).length) return;
+    if (cur.local && !allowLocal) return;
     const d = ppEnsureDraft(cur);
     if (!ppDraftCanSearch(cur, d)) return;
     if (pp.searching[cur.id] || pp.searchResults[cur.id]) return;
-    providerPickerSearch(cur.id, { auto: true });
+    providerPickerSearch(cur.id, { auto: true, silent: true });
   }, delay || 150);
 }
 
@@ -940,35 +1013,38 @@ async function providerPickerSearch(id, opts) {
   if (!pp) return;
   const p = providerById(id || pp.providerId);
   if (!p) return;
+  if (!pp.searching) pp.searching = {};
+  if (!pp.searchResults) pp.searchResults = {};
   if (pp.searching[p.id]) return;
   const draft = ppEnsureDraft(p);
-  pp.error = "";
+  ppSetError(pp, p.id, "");
   if (p.id === "custom" && !String(draft.base_url || "").trim()) {
     if (!opts.auto) {
-      pp.error = t("provider.errCustomBase");
+      ppSetError(pp, p.id, t("provider.errCustomBase"));
       renderProviderPickerDetail();
-      focusEl("#pp-base");
+      focusEl("#pp-base-" + p.id);
     }
     return;
   }
   if (p.needs_key && !String(draft.api_key || "").trim() && !p.has_key) {
     if (!opts.auto) {
-      pp.error = t("provider.keyNeeded");
+      ppSetError(pp, p.id, t("provider.keyNeeded"));
       renderProviderPickerDetail();
-      focusEl("#pp-key");
+      focusEl("#pp-key-" + p.id);
     }
     return;
   }
-  pp.searching[p.id] = true;
+  pp.searching[p.id] = opts.silent ? "silent" : (opts.auto ? "auto" : true);
   delete pp.searchResults[p.id];
-  if (pp.providerId === p.id) { ppUpdateSearchUI(); draftSearchScrollIntoView(); }
+  ppUpdateSearchUI(p.id);
+  if (!opts.silent) draftSearchScrollIntoView("pp", p.id);
   try {
     await Bivir.call("providers.search", { id: p.id, api_key: draft.api_key, base_url: draft.base_url });
   } catch (err) {
     if (ui.providerPicker === pp) {
       delete pp.searching[p.id];
       pp.searchResults[p.id] = { ok: false, models: [], error: err.message };
-      if (pp.providerId === p.id) ppUpdateSearchUI();
+      ppUpdateSearchUI(p.id);
     }
   }
 }
@@ -986,17 +1062,6 @@ function ppItemMeta(p) {
 function providerPickerOverlayHtml() {
   const pp = ui.providerPicker;
   if (!pp) return "";
-  let items = "";
-  for (const p of S.providers) {
-    const active = p.id === pp.providerId;
-    const isCurrent = S.cur && S.cur.provider === p.id;
-    const dotCls = p.err ? "err" : (p.configured || p.testing ? "on" : "");
-    items += '<button class="pp-item' + (active ? " active" : "") + (isCurrent ? " current" : "") + '" type="button" role="option" aria-selected="' + (active ? "true" : "false") + '" data-action="pp-select" data-id="' + esc(p.id) + '">' +
-      '<span class="prov-dot ' + dotCls + '"></span>' +
-      '<span class="pp-item-text"><span class="pp-item-name">' + esc(p.name) + '</span><span class="pp-item-meta">' + esc(ppItemMeta(p)) + '</span></span>' +
-      (isCurrent ? '<span class="pp-item-check" title="' + esc(t("pp.currentTag")) + '">' + icon("check", 14) + '</span>' : '') +
-    '</button>';
-  }
   return '<div class="overlay" data-modal="provider">' +
     '<div class="modal provider-modal" role="dialog" aria-modal="true" aria-label="' + esc(t("pp.title")) + '">' +
       '<div class="modal-head">' +
@@ -1004,21 +1069,18 @@ function providerPickerOverlayHtml() {
         '<h2 class="modal-title">' + esc(t("pp.title")) + '</h2>' +
         '<button class="icon-btn" type="button" data-action="close-modal" title="' + esc(t("common.closeEsc")) + '" aria-label="' + esc(t("common.close")) + '">' + icon("x", 18) + '</button>' +
       '</div>' +
-      '<div class="pp-layout">' +
-        '<div class="pp-side">' +
-          '<div class="pp-side-title">' + esc(t("pp.providers")) + '</div>' +
-          '<div class="pp-list" role="listbox" aria-label="' + esc(t("pp.providers")) + '">' + items + '</div>' +
-          '<button class="pp-add" type="button" data-action="pp-custom">' + icon("plus", 14) + '<span>' + esc(t("pp.addCustom")) + '</span></button>' +
-        '</div>' +
-        '<div class="pp-detail" id="pp-detail">' + providerPickerDetailHtml() + '</div>' +
+      '<div class="pp-toolbar">' +
+        '<div class="pp-side-title">' + esc(t("pp.providers")) + '</div>' +
+        '<button class="pp-add" type="button" data-action="pp-custom">' + icon("plus", 14) + '<span>' + esc(t("pp.addCustom")) + '</span></button>' +
       '</div>' +
+      '<div class="pp-body" id="pp-body">' + providerPickerListHtml() + '</div>' +
     '</div>' +
   '</div>';
 }
 
 function providerPickerModelsHtml(p) {
   const models = Array.isArray(p.models) ? p.models : [];
-  if (!p.configured || !models.length) return "";
+  if (!models.length) return "";
   const presetSet = {}, customSet = {}, liveSet = {};
   for (const m of (p.preset_models || [])) presetSet[m] = true;
   for (const m of (p.custom_models || [])) customSet[m] = true;
@@ -1042,24 +1104,33 @@ function providerPickerModelsHtml(p) {
     '<div class="pp-models">' + rows + '</div>';
 }
 
-function providerPickerDetailHtml() {
+function providerPickerSectionHtml(p) {
   const pp = ui.providerPicker;
   if (!pp) return "";
-  const p = providerById(pp.providerId);
-  if (!p) return '<div class="mp-empty">' + esc(t("pp.missing")) + '</div>';
   const draft = ppEnsureDraft(p);
   const isCurrent = S.cur && S.cur.provider === p.id;
-  let html = '<div class="pp-head"><div class="pp-head-text"><h3 class="pd-name">' + esc(p.name) + '</h3>' +
-    '<span class="pd-kind">' + esc(providerKindLabel(p)) + '</span>' +
-    (isCurrent ? '<span class="pp-now">' + icon("check", 12) + esc(t("pp.currentTag")) + '</span>' : '') +
-    '</div></div>';
-  if (pp.error) {
-    html += '<div class="form-error">' + icon("alert", 15) + '<span>' + esc(pp.error) + '</span></div>';
+  const dotCls = p.err ? "err" : (p.configured || p.testing ? "on" : "");
+  const collapsed = providerIsCollapsed("pp", p.id);
+  let html = '<section class="pp-section' + (collapsed ? " collapsed" : "") + '" id="pp-section-' + esc(p.id) + '" data-provider="' + esc(p.id) + '">';
+  html += '<button class="pp-head" type="button" data-action="provider-toggle" data-ns="pp" data-id="' + esc(p.id) + '" aria-expanded="' + (collapsed ? "false" : "true") + '" aria-controls="pp-body-' + esc(p.id) + '">' +
+    '<span class="pp-chev">' + icon(collapsed ? "chevron-right" : "chevron-down", 15) + '</span>' +
+    '<span class="pp-head-text">' +
+      '<span class="prov-dot ' + dotCls + (p.testing ? " pulse" : "") + '"></span>' +
+      '<span class="pd-name">' + esc(p.name) + '</span>' +
+      '<span class="pd-kind">' + esc(providerKindLabel(p)) + '</span>' +
+      (isCurrent ? '<span class="pp-now">' + icon("check", 12) + esc(t("pp.currentTag")) + '</span>' : '') +
+    '</span>' +
+    '<span class="pp-section-meta">' + esc(ppItemMeta(p)) + '</span>' +
+  '</button>';
+  html += '<div class="pp-section-body" id="pp-body-' + esc(p.id) + '"' + (collapsed ? ' hidden' : '') + '>';
+  const err = ppHasError(pp, p.id);
+  if (err) {
+    html += '<div class="form-error">' + icon("alert", 15) + '<span>' + esc(err) + '</span></div>';
   }
   html += providerStatusBlock(p, pp.testResult && pp.testResult.id === p.id ? pp.testResult : null, pp.testing === p.id);
 
-  const searching = !!pp.searching[p.id];
-  const sres = pp.searchResults[p.id] || null;
+  const searching = !!(pp.searching && pp.searching[p.id]);
+  const sres = (pp.searchResults && pp.searchResults[p.id]) || null;
   html += providerPickerModelsHtml(p);
 
   const busy = pp.saving === p.id;
@@ -1073,10 +1144,10 @@ function providerPickerDetailHtml() {
   const modelLabel = t("pp.modelOptional");
 
   html += '<div class="pd-card pp-connect"><div class="pd-card-title">' + icon("key", 14) + esc(t("pp.connectTitle")) + '</div>';
-  html += '<div class="field"><label for="pp-key">' + esc(p.needs_key ? t("provider.apiKey") : t("provider.apiKeyOptional")) + '</label>' +
+  html += '<div class="field"><label for="pp-key-' + esc(p.id) + '">' + esc(p.needs_key ? t("provider.apiKey") : t("provider.apiKeyOptional")) + '</label>' +
     '<div class="input-wrap">' +
-      '<input class="input mono" id="pp-key" type="' + (draft.showKey ? "text" : "password") + '" data-pp-field="api_key" value="' + esc(draft.api_key) + '" placeholder="' + esc(keyPlaceholder) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("provider.apiKey")) + '">' +
-      '<button class="eye-btn" type="button" data-action="pp-toggle-key" title="' + esc(draft.showKey ? t("provider.hideKey") : t("provider.showKey")) + '" aria-label="' + esc(draft.showKey ? t("provider.hideKey") : t("provider.showKey")) + '">' + icon(draft.showKey ? "eye-off" : "eye", 16) + '</button>' +
+      '<input class="input mono" id="pp-key-' + esc(p.id) + '" type="' + (draft.showKey ? "text" : "password") + '" data-pp-field="api_key" data-id="' + esc(p.id) + '" value="' + esc(draft.api_key) + '" placeholder="' + esc(keyPlaceholder) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(t("provider.apiKey")) + '">' +
+      '<button class="eye-btn" type="button" data-action="pp-toggle-key" data-id="' + esc(p.id) + '" title="' + esc(draft.showKey ? t("provider.hideKey") : t("provider.showKey")) + '" aria-label="' + esc(draft.showKey ? t("provider.hideKey") : t("provider.showKey")) + '">' + icon(draft.showKey ? "eye-off" : "eye", 16) + '</button>' +
     '</div>' +
     '<div class="key-add-line">' +
       '<button class="btn small primary-soft" type="button" data-action="pp-add-key" data-id="' + esc(p.id) + '"' + ((busy || keyBusy) ? ' disabled' : '') + '>' +
@@ -1084,10 +1155,10 @@ function providerPickerDetailHtml() {
     '</div>' +
     savedKeysHtml(p, "pp") +
     '</div>';
-  html += '<div class="field"><label for="pp-base">Base URL</label>' +
-    '<input class="input mono" id="pp-base" type="text" data-pp-field="base_url" value="' + esc(draft.base_url) + '" placeholder="' + esc(basePh) + '" autocomplete="off" spellcheck="false" aria-label="Base URL"></div>';
-  html += '<div class="field"><label for="pp-model">' + esc(modelLabel) + '</label>' +
-    '<input class="input mono" id="pp-model" type="text" data-pp-field="model" value="' + esc(draft.model) + '" placeholder="' + esc(t("pp.modelPh")) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(modelLabel) + '"></div>';
+  html += '<div class="field"><label for="pp-base-' + esc(p.id) + '">Base URL</label>' +
+    '<input class="input mono" id="pp-base-' + esc(p.id) + '" type="text" data-pp-field="base_url" data-id="' + esc(p.id) + '" value="' + esc(draft.base_url) + '" placeholder="' + esc(basePh) + '" autocomplete="off" spellcheck="false" aria-label="Base URL"></div>';
+  html += '<div class="field"><label for="pp-model-' + esc(p.id) + '">' + esc(modelLabel) + '</label>' +
+    '<input class="input mono" id="pp-model-' + esc(p.id) + '" type="text" data-pp-field="model" data-id="' + esc(p.id) + '" value="' + esc(draft.model) + '" placeholder="' + esc(t("pp.modelPh")) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(modelLabel) + '"></div>';
   html += '<div class="pd-actions">' +
     '<button class="btn primary" type="button" data-action="pp-save" data-id="' + esc(p.id) + '"' + ((busy || testing) ? ' disabled' : '') + '>' +
       icon(busy ? "loader" : "check", 15, busy ? "spin" : "") + esc(busy ? t("common.saving") : t("pp.saveUse")) + '</button>' +
@@ -1098,16 +1169,33 @@ function providerPickerDetailHtml() {
     (p.docs ? '<button class="btn ghost" type="button" data-action="provider-docs" data-url="' + esc(p.docs) + '" title="' + esc(p.docs) + '">' + icon("external", 14) + esc(t("provider.docs")) + '</button>' : '') +
     (p.key_source === "config" ? '<button class="btn ghost" type="button" data-action="pp-clear-key" data-id="' + esc(p.id) + '" title="' + esc(t("provider.clearKeyTitle")) + '">' + icon("trash", 14) + esc(keyCount > 1 ? t("keys.clearAll") : t("provider.clearKey")) + '</button>' : '') +
   '</div>';
-  html += '<div id="draft-search-zone">' + draftSearchResultHtml(p, "pp", searching, sres) + '</div>';
+  html += '<div id="' + esc(draftSearchZoneId("pp", p.id)) + '">' + draftSearchResultHtml(p, "pp", searching, sres) + '</div>';
+  html += '</div>';
+  html += '</div>';
+  html += '</section>';
+  return html;
+}
+
+function providerPickerListHtml() {
+  if (!ui.providerPicker) return "";
+  if (!S.providers.length) return '<div class="mp-empty">' + esc(t("pp.missing")) + '</div>';
+  let html = '<div class="pp-stack">';
+  for (const p of S.providers) html += providerPickerSectionHtml(p);
   html += '</div>';
   return html;
 }
 
+function providerPickerDetailHtml() {
+  return providerPickerListHtml();
+}
+
 function renderProviderPickerDetail() {
   if (!ui.providerPicker) return;
-  const host = document.getElementById("pp-detail");
+  const host = document.getElementById("pp-body");
   if (!host) { renderBaseModals(); return; }
-  host.innerHTML = providerPickerDetailHtml();
+  const scrollTop = host.scrollTop;
+  host.innerHTML = providerPickerListHtml();
+  host.scrollTop = scrollTop;
 }
 
 function renderProviderPickerShell() {
@@ -1119,29 +1207,28 @@ function ppSelectProvider(id) {
   const pp = ui.providerPicker;
   if (!pp || !providerById(id)) return;
   pp.providerId = id;
-  pp.error = "";
-  if (pp.testResult && pp.testResult.id !== id) {
-    // keep the result around: it is filtered by provider id when rendered
-  }
-  renderProviderPickerShell();
-  focusEl(".pp-item.active");
-  ppMaybeAutoSearch(id, 180);
+  ppSetError(pp, id, "");
+  const wasCollapsed = providerIsCollapsed("pp", id);
+  providerSetCollapsed("pp", id, false);
+  if (wasCollapsed) renderProviderPickerDetail();
+  revealProviderSection("pp-section-", id, id === "custom" ? "#pp-base-" + id : "#pp-key-" + id);
+  ppMaybeAutoSearch(id, 180, true);
 }
 
-async function providerPickerSave() {
+async function providerPickerSave(id) {
   const pp = ui.providerPicker;
   if (!pp || pp.saving) return;
-  const p = providerById(pp.providerId);
+  const p = providerById(id || pp.providerId);
   if (!p) return;
   const draft = ppEnsureDraft(p);
   const model = String(draft.model || "").trim();
   const baseURL = String(draft.base_url || "").trim();
-  const found = pp.searchResults[p.id] || null;
-  pp.error = "";
+  const found = (pp.searchResults && pp.searchResults[p.id]) || null;
+  ppSetError(pp, p.id, "");
   if (p.id === "custom" && !baseURL) {
-    pp.error = t("provider.errCustomBase");
+    ppSetError(pp, p.id, t("provider.errCustomBase"));
     renderProviderPickerDetail();
-    focusEl("#pp-base");
+    focusEl("#pp-base-" + p.id);
     return;
   }
   pp.saving = p.id;
@@ -1156,6 +1243,7 @@ async function providerPickerSave() {
     delete pp.searchResults[p.id];
     delete pp.searching[p.id];
     pp.saving = "";
+    ppSetError(pp, p.id, "");
     const updated = providerById(p.id);
     let target = model;
     if (!target) target = preferredModelForProvider(updated);
@@ -1168,10 +1256,10 @@ async function providerPickerSave() {
     renderProviderPickerDetail();
     renderTopbar();
     toast(t("toast.savedSearching"), "info", 2000);
-    await providerPickerTest();
+    await providerPickerTest(p.id);
   } catch (err) {
     pp.saving = "";
-    pp.error = err.message;
+    ppSetError(pp, p.id, err.message);
     renderProviderPickerDetail();
   }
 }
@@ -1183,11 +1271,11 @@ async function providerPickerAddKey(id) {
   if (!p) return;
   const draft = ppEnsureDraft(p);
   const key = String(draft.api_key || "").trim();
-  pp.error = "";
+  ppSetError(pp, p.id, "");
   if (!key) {
-    pp.error = t("keys.enter");
+    ppSetError(pp, p.id, t("keys.enter"));
     renderProviderPickerDetail();
-    focusEl("#pp-key");
+    focusEl("#pp-key-" + p.id);
     return;
   }
   pp.keyBusy = p.id;
@@ -1200,15 +1288,16 @@ async function providerPickerAddKey(id) {
     draft.api_key = "";
     draft.showKey = false;
     delete pp.searchResults[p.id];
-    if (pp.providerId === p.id) renderProviderPickerDetail();
+    ppSetError(pp, p.id, "");
+    renderProviderPickerDetail();
     renderTopbar();
     if (ui.modelPicker) renderModelPickerList();
     toast(t("keys.added"), "ok", 2200);
   } catch (err) {
     if (ui.providerPicker === pp) {
       pp.keyBusy = "";
-      pp.error = err.message;
-      if (pp.providerId === p.id) renderProviderPickerDetail();
+      ppSetError(pp, p.id, err.message);
+      renderProviderPickerDetail();
     }
     toast(err.message, "err");
   }
@@ -1222,7 +1311,7 @@ async function providerPickerRemoveKey(id, index) {
   const idx = Number(index);
   if (!isFinite(idx) || idx < 0) return;
   pp.keyBusy = p.id;
-  pp.error = "";
+  ppSetError(pp, p.id, "");
   renderProviderPickerDetail();
   try {
     const res = await Bivir.call("providers.remove_key", { id: p.id, index: idx });
@@ -1230,34 +1319,35 @@ async function providerPickerRemoveKey(id, index) {
     if (ui.providerPicker !== pp) return;
     pp.keyBusy = "";
     delete pp.searchResults[p.id];
-    if (pp.providerId === p.id) renderProviderPickerDetail();
+    ppSetError(pp, p.id, "");
+    renderProviderPickerDetail();
     renderTopbar();
     if (ui.modelPicker) renderModelPickerList();
     toast(t("keys.removed"), "ok", 2200);
   } catch (err) {
     if (ui.providerPicker === pp) {
       pp.keyBusy = "";
-      pp.error = err.message;
-      if (pp.providerId === p.id) renderProviderPickerDetail();
+      ppSetError(pp, p.id, err.message);
+      renderProviderPickerDetail();
     }
     toast(err.message, "err");
   }
 }
 
-async function providerPickerTest() {
+async function providerPickerTest(id) {
   const pp = ui.providerPicker;
   if (!pp || pp.testing) return;
-  const p = providerById(pp.providerId);
+  const p = providerById(id || pp.providerId);
   if (!p) return;
   if (p.testing) return;
-  pp.error = "";
+  ppSetError(pp, p.id, "");
   pp.testResult = null;
   const draft = ppEnsureDraft(p);
   const payload = { id: p.id, api_key: draft.api_key, base_url: draft.base_url, model: String(draft.model || "").trim() };
   if (p.id === "custom" && !String(payload.base_url || "").trim()) {
-    pp.error = t("provider.errCustomBase");
+    ppSetError(pp, p.id, t("provider.errCustomBase"));
     renderProviderPickerDetail();
-    focusEl("#pp-base");
+    focusEl("#pp-base-" + p.id);
     return;
   }
   pp.testing = p.id;
@@ -1276,19 +1366,19 @@ async function providerPickerTest() {
     if (cur) cur.testing = false;
     if (ui.providerPicker === pp) {
       pp.testing = "";
-      pp.error = err.message;
+      ppSetError(pp, p.id, err.message);
       renderProviderPickerDetail();
     }
   }
 }
 
-async function providerPickerClearKey() {
+async function providerPickerClearKey(id) {
   const pp = ui.providerPicker;
   if (!pp || pp.saving) return;
-  const p = providerById(pp.providerId);
+  const p = providerById(id || pp.providerId);
   if (!p) return;
   pp.saving = p.id;
-  pp.error = "";
+  ppSetError(pp, p.id, "");
   pp.testResult = null;
   renderProviderPickerDetail();
   try {
@@ -1298,12 +1388,13 @@ async function providerPickerClearKey() {
     delete pp.searchResults[p.id];
     delete pp.searching[p.id];
     pp.saving = "";
+    ppSetError(pp, p.id, "");
     renderProviderPickerDetail();
     renderTopbar();
     toast(t("toast.keyCleared", { provider: p.name }), "ok", 2400);
   } catch (err) {
     pp.saving = "";
-    pp.error = err.message;
+    ppSetError(pp, p.id, err.message);
     renderProviderPickerDetail();
   }
 }
@@ -2360,6 +2451,9 @@ function overlayAction(action, el, e) {
     case "folder-new-open": openNewFolderForm(); return true;
     case "folder-new-cancel": cancelNewFolderForm(); return true;
     case "folder-new-create": createFolderInPicker(); return true;
+    case "mp-toggle-group":
+      mpToggleGroup(el.getAttribute("data-provider") || "");
+      return true;
     case "mp-select":
       selectModel(el.getAttribute("data-provider") || "", el.getAttribute("data-model") || "");
       return true;
@@ -2370,8 +2464,8 @@ function overlayAction(action, el, e) {
     case "pp-model":
       selectModel(el.getAttribute("data-provider") || "", el.getAttribute("data-model") || "");
       return true;
-    case "pp-save": providerPickerSave(); return true;
-    case "pp-test": providerPickerTest(); return true;
+    case "pp-save": providerPickerSave(el.getAttribute("data-id") || ""); return true;
+    case "pp-test": providerPickerTest(el.getAttribute("data-id") || ""); return true;
     case "pp-search": providerPickerSearch(el.getAttribute("data-id") || ""); return true;
     case "pp-add-key": providerPickerAddKey(el.getAttribute("data-id") || ""); return true;
     case "pp-remove-key": providerPickerRemoveKey(el.getAttribute("data-id") || "", el.getAttribute("data-index") || "0"); return true;
@@ -2379,24 +2473,25 @@ function overlayAction(action, el, e) {
     case "pp-toggle-key": {
       const pp = ui.providerPicker;
       if (!pp) return true;
-      const p = providerById(pp.providerId);
+      const p = providerById(el.getAttribute("data-id") || pp.providerId);
       if (!p) return true;
       const d = ppEnsureDraft(p);
       d.showKey = !d.showKey;
       renderProviderPickerDetail();
-      focusEl("#pp-key");
+      focusEl("#pp-key-" + p.id);
       return true;
     }
-    case "pp-clear-key": providerPickerClearKey(); return true;
+    case "pp-clear-key": providerPickerClearKey(el.getAttribute("data-id") || ""); return true;
 
     case "settings-tab": switchSettingsTab(el.getAttribute("data-tab") || ""); return true;
+    case "provider-toggle":
+      providerToggleCollapsed(el.getAttribute("data-ns") || "", el.getAttribute("data-id") || "");
+      return true;
     case "provider-select":
       if (ui.settings) {
-        ui.settings.providerId = el.getAttribute("data-id") || "";
-        ui.settings.error = "";
-        ui.settings.testResult = null;
-        renderSettingsBody(false);
-        if (typeof settingsMaybeAutoSearch === "function") settingsMaybeAutoSearch(ui.settings.providerId, 180);
+        const id = el.getAttribute("data-id") || "";
+        revealProviderSection("prov-section-", id);
+        if (typeof settingsMaybeAutoSearch === "function") settingsMaybeAutoSearch(id, 180);
       }
       return true;
     case "provider-save": saveProviderDraft(el.getAttribute("data-id") || ""); return true;
@@ -2412,7 +2507,7 @@ function overlayAction(action, el, e) {
       const d = ensureDraft(p);
       d.showKey = !d.showKey;
       renderSettingsBody(false);
-      focusEl("#prov-key");
+      focusEl("#prov-key-" + p.id);
       return true;
     }
     case "provider-clear-key": clearProviderKey(el.getAttribute("data-id") || ""); return true;
@@ -2534,9 +2629,9 @@ function overlayKeyDown(e) {
     if (k === "Enter" && !e.isComposing) {
       const target = e.target;
       if (target && target.closest && target.closest("button")) return false;
-      if (target && target.id && /^pp-/.test(target.id)) {
+      if (target && target.closest && target.closest(".pp-section")) {
         e.preventDefault();
-        providerPickerSave();
+        providerPickerSave(target.getAttribute("data-id") || "");
         return true;
       }
     }
@@ -2606,6 +2701,7 @@ function onDocumentInput(e) {
   if (target.id === "mp-search" && ui.modelPicker) {
     ui.modelPicker.query = target.value || "";
     ui.modelPicker.active = -1;
+    ui.modelPicker.collapsed = {};
     renderModelPickerList();
     return;
   }
@@ -2631,18 +2727,19 @@ function onDocumentInput(e) {
   }
   const ppf = target.getAttribute("data-pp-field");
   if (ppf && ui.providerPicker) {
-    const p = providerById(ui.providerPicker.providerId);
+    const id = target.getAttribute("data-id") || ui.providerPicker.providerId;
+    const p = providerById(id);
     if (p) {
       const d = ppEnsureDraft(p);
       if (ppf === "api_key" || ppf === "base_url" || ppf === "model") {
         d[ppf] = target.value || "";
         if (ppf === "api_key" || ppf === "base_url") {
           if (ui.providerPicker.searchResults) delete ui.providerPicker.searchResults[p.id];
-          ppUpdateSearchUI();
+          ppUpdateSearchUI(p.id);
         }
-        if (ui.providerPicker.error) {
-          ui.providerPicker.error = "";
-          const box = document.querySelector("#pp-detail .form-error");
+        if (ppHasError(ui.providerPicker, p.id)) {
+          ppSetError(ui.providerPicker, p.id, "");
+          const box = document.querySelector("#pp-section-" + p.id + " .form-error");
           if (box && box.parentNode) box.parentNode.removeChild(box);
         }
       }
@@ -2663,7 +2760,12 @@ function onDocumentInput(e) {
     if (pf === "api_key" || pf === "base_url") {
       d[pf] = target.value || "";
       if (ui.settings.searchResults) delete ui.settings.searchResults[id];
-      if (ui.settings.providerId === id) providerUpdateSearchUI();
+      providerUpdateSearchUI(id);
+      if (ui.settings.errors && ui.settings.errors[id]) {
+        setProviderError(id, "");
+        const box = document.querySelector("#prov-section-" + id + " .prov-error");
+        if (box && box.parentNode) box.parentNode.removeChild(box);
+      }
     }
     return;
   }
@@ -2714,8 +2816,8 @@ function onDocumentChange(e) {
   }
   const ppf = target.getAttribute("data-pp-field");
   if (ppf && ui.providerPicker) {
-    const p = providerById(ui.providerPicker.providerId);
-    if (p) ppOnFieldChange(p.id, ppf);
+    const id = target.getAttribute("data-id") || ui.providerPicker.providerId;
+    ppOnFieldChange(id, ppf);
     return;
   }
   const pf = target.getAttribute("data-provider-field");
@@ -2743,7 +2845,11 @@ function onDocumentChange(e) {
 function refreshOverlaysFromState() {
   if (ui.popover) renderPopover();
   if (ui.modelPicker) renderModelPickerList();
-  if (ui.providerPicker) renderProviderPickerDetail();
+  if (ui.providerPicker) {
+    const ae = document.activeElement;
+    const editing = ae && ae.closest && ae.closest(".provider-modal") && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+    if (!editing) renderProviderPickerDetail();
+  }
   if (ui.palette) renderPaletteList();
   if (ui.settings) {
     const ae = document.activeElement;
