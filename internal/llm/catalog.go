@@ -38,7 +38,7 @@ var presets = []Preset{
 	{
 		ID: "gemini", Name: "Google Gemini", Kind: "gemini",
 		EnvKey: "GEMINI_API_KEY", BaseURL: "https://generativelanguage.googleapis.com/v1beta", NeedsKey: true,
-		Models: []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"},
+		Models: []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"},
 		Docs:   "https://aistudio.google.com/apikey",
 	},
 	{
@@ -47,17 +47,16 @@ var presets = []Preset{
 		Models: []string{
 			"z-ai/glm-5.3:free",
 			"~z-ai/glm-latest:free",
+			"nvidia/nemotron-3-ultra-550b-a55b:free",
 			"nvidia/nemotron-3.5-super-vl:free",
 			"nvidia/nemotron-3.5-lightning:free",
-			"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 			"prime-intellect/intellect-4:free",
 			"~recursive/flint-latest:free",
 			"recursive/flint-v1.1:free",
 			"scaledown/toolcall:free",
-			"liquid/lfm-3-1.7b:free",
 			"particle-ai/particle-1:free",
-			"google/gemma-4-26b-a4b-it:free",
 			"google/gemma-4-31b-it:free",
+			"google/gemma-4-26b-a4b-it:free",
 			"openrouter/free",
 		},
 		Docs: "https://openrouter.ai/keys",
@@ -65,39 +64,60 @@ var presets = []Preset{
 	// Keyless free providers: no API key is needed, so a fresh install can
 	// pick a model and start vibe coding immediately. An optional key can be
 	// added in Settings to lift per-IP limits or use personal quotas.
+	// Only models verified to handle agent tool calling with solid coding
+	// quality are listed here.
 	{
 		ID: "kilo", Name: "Kilo AI Gateway", Kind: "openai",
 		BaseURL: "https://ai-gateway.kilo.ai/api/v1", NeedsKey: false,
 		Models: []string{
 			"kilo-auto/free",
-			"upstage/solar-mini-4-5-free",
+			"reflection/beam-contributor",
 			"nvidia/nemotron-3.5-super-vl:free",
 			"nvidia/nemotron-3.5-lightning:free",
-			"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-			"recursive/flint-v1.1:free",
-			"reflection/beam-contributor",
-			"particle-ai/particle-1:free",
-			"liquid/lfm-3-1.7b:free",
-			"openrouter/free",
-			"prime-intellect/intellect-4:free",
-			"scaledown/toolcall:free",
-			"stealth/glyph-cluster",
 		},
 	},
 	{
-		ID: "pollinations", Name: "Pollinations", Kind: "openai",
-		BaseURL: "https://text.pollinations.ai/openai", NeedsKey: false,
-		Models: []string{"openai-fast"},
-	},
-	{
-		ID: "freeai", Name: "Free.ai", Kind: "openai",
-		BaseURL: "https://api.free.ai/v1", NeedsKey: false,
-		Models: []string{"auto-coding", "auto", "auto-reasoning", "auto-fast", "qwen-coder", "qwen3-coder", "deepseek-r1"},
+		ID: "vireonix", Name: "Vireonix", Kind: "openai",
+		BaseURL: "https://vireonix.ai/v1", NeedsKey: false,
+		Models: []string{"auto"},
 	},
 	{
 		ID: "flm", Name: "FLM", Kind: "openai",
 		BaseURL: "https://flm.stonech.at/v1", NeedsKey: false,
 		Models: []string{"auto"},
+	},
+	// Free-account providers with exact DeepSeek V4.1 Flash (and peers).
+	// They need a free API key (no card), so they stay hidden from the model
+	// picker until a key is added in Settings.
+	{
+		ID: "dlnew", Name: "dl.new", Kind: "openai",
+		EnvKey: "DL_API_KEY", BaseURL: "https://api.dl.new/v1", NeedsKey: true,
+		Models: []string{"deepseek/deepseek-v4.1-flash-1214"},
+		Docs:   "https://dl.new/keys",
+	},
+	{
+		ID: "inferaft", Name: "Inferaft", Kind: "openai",
+		EnvKey: "INFERAFT_API_KEY", BaseURL: "https://inferaft.com/v1", NeedsKey: true,
+		Models: []string{"deepseek-v4.1-flash"},
+		Docs:   "https://inferaft.com/dashboard/keys",
+	},
+	{
+		ID: "tokenharbor", Name: "Token Harbor", Kind: "openai",
+		EnvKey: "TOKENHARBOR_API_KEY", BaseURL: "https://tokenharbor.ai/v1", NeedsKey: true,
+		Models: []string{"deepseek-v4.1-flash:free", "mimo-v2.6-flash:free"},
+		Docs:   "https://tokenharbor.ai/signup?next=/dashboard/api-keys",
+	},
+	{
+		ID: "aethercomputee", Name: "AetherComputee", Kind: "openai",
+		EnvKey: "AETHERCOMPUTEE_API_KEY", BaseURL: "https://api.aethercomputee.com/v1", NeedsKey: true,
+		Models: []string{"deepseek-v4.1-flash", "glm-5.4", "glm-5.3-flash", "mimo-2.6-flash"},
+		Docs:   "https://aethercomputee.com/signup",
+	},
+	{
+		ID: "orcarouter", Name: "OrcaRouter", Kind: "openai",
+		EnvKey: "ORCAROUTER_API_KEY", BaseURL: "https://api.orcarouter.ai/v1", NeedsKey: true,
+		Models: []string{"deepseek/deepseek-v4.1-flash-1214-free", "z-ai/glm-5.3-flash-free"},
+		Docs:   "https://www.orcarouter.ai/console",
 	},
 	{
 		ID: "deepseek", Name: "DeepSeek", Kind: "openai",

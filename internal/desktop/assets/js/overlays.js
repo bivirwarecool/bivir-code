@@ -421,7 +421,7 @@ function openModelPicker() {
   renderBaseModals();
   renderModelPickerList();
   if (configuredModelCount() > 6) focusEl("#mp-search");
-  else focusEl(".model-modal .btn.primary");
+  else if (!focusEl(".model-modal .mp-item.active")) focusEl(".model-modal .mp-item");
 }
 
 function mpIsCollapsed(providerId) {

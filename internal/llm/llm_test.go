@@ -21,20 +21,67 @@ func TestCatalog(t *testing.T) {
 	if list[0].ID != "anthropic" {
 		t.Fatalf("anthropic should be first, got %q", list[0].ID)
 	}
-	for _, id := range []string{"anthropic", "openai", "gemini", "openrouter", "deepseek", "xai", "groq", "mistral", "together", "ollama", "lmstudio", "custom", "kilo", "pollinations", "freeai", "flm"} {
+	for _, id := range []string{
+		"anthropic", "openai", "gemini", "openrouter", "deepseek", "xai", "groq", "mistral", "together", "ollama", "lmstudio", "custom",
+		"kilo", "vireonix", "flm", "dlnew", "inferaft", "tokenharbor", "aethercomputee", "orcarouter",
+	} {
 		p, ok := PresetByID(id)
 		if !ok || p.ID != id || p.Kind == "" || p.Name == "" {
 			t.Errorf("preset %q missing or incomplete: %+v ok=%v", id, p, ok)
 		}
 	}
-	for _, id := range []string{"kilo", "pollinations", "freeai", "flm"} {
+	for _, id := range []string{"kilo", "vireonix", "flm"} {
 		p, _ := PresetByID(id)
 		if p.NeedsKey || p.BaseURL == "" || len(p.Models) == 0 {
 			t.Errorf("free preset %q must be keyless with built-in models: %+v", id, p)
 		}
 	}
+	// Weak keyless providers that were removed must stay gone.
+	for _, id := range []string{"pollinations", "freeai"} {
+		if _, ok := PresetByID(id); ok {
+			t.Errorf("weak free preset %q should be removed", id)
+		}
+	}
+	// Free-account providers must point at exact DeepSeek V4.1 Flash models.
+	for _, id := range []string{"dlnew", "inferaft", "tokenharbor", "aethercomputee", "orcarouter"} {
+		p, _ := PresetByID(id)
+		if !p.NeedsKey || p.BaseURL == "" || len(p.Models) == 0 || p.Docs == "" {
+			t.Errorf("free-account preset %q must be keyed with docs and built-in models: %+v", id, p)
+		}
+		found := false
+		for _, m := range p.Models {
+			if strings.Contains(strings.ToLower(m), "deepseek-v4.1-flash") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("free-account preset %q should list DeepSeek V4.1 Flash: %+v", id, p.Models)
+		}
+	}
 	if p, _ := PresetByID("openrouter"); len(p.Models) == 0 {
 		t.Error("openrouter should include built-in free models")
+	} else {
+		joined := strings.Join(p.Models, ",")
+		if !strings.Contains(joined, "nvidia/nemotron-3-ultra-550b-a55b:free") {
+			t.Error("openrouter should include nemotron-3-ultra free")
+		}
+		if strings.Contains(joined, "liquid/lfm-3-1.7b:free") {
+			t.Error("openrouter should not list tiny lfm-3 free model")
+		}
+	}
+	if p, _ := PresetByID("gemini"); len(p.Models) == 0 {
+		t.Error("gemini should include current models")
+	} else {
+		joined := strings.Join(p.Models, ",")
+		if !strings.Contains(joined, "gemini-4-hydrogen") || !strings.Contains(joined, "gemini-3.8-flash") {
+			t.Error("gemini should include free-tier Gemini 4 Hydrogen and 3.8 Flash")
+		}
+		if strings.Contains(joined, "gemini-2.5") {
+			t.Error("gemini should not list legacy 2.5 models")
+		}
+	}
+	if p, _ := PresetByID("kilo"); len(p.Models) == 0 || p.Models[0] != "kilo-auto/free" {
+		t.Errorf("kilo should lead with kilo-auto/free: %+v", p.Models)
 	}
 	if _, ok := PresetByID("nope"); ok {
 		t.Error("unknown preset should not resolve")

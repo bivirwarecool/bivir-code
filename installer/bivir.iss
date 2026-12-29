@@ -8,7 +8,7 @@
 ; and Vietnamese from jrsoftware/issrc (tag is-6_7_3).
 
 #define MyAppName "bivir code"
-#define MyAppVersion "0.2.2"
+#define MyAppVersion "0.2.3"
 #define MyAppPublisher "bivir"
 #define MyAppExeName "bivir.exe"
 #define MyAppId "{{8F3B6C2A-5D74-4E9B-9A61-2C7E4B1D9F30}"
@@ -19,7 +19,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=0.2.2.0
+VersionInfoVersion=0.2.3.0
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoDescription={#MyAppName} Setup

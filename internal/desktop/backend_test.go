@@ -293,8 +293,8 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 	if boot.Config.PermissionMode != "ask" || boot.Config.AlwaysAllow == nil {
 		t.Fatalf("unexpected permission config: %+v", boot.Config)
 	}
-	if len(boot.Providers) != 16 {
-		t.Fatalf("providers = %d, want 16", len(boot.Providers))
+	if len(boot.Providers) != 20 {
+		t.Fatalf("providers = %d, want 20", len(boot.Providers))
 	}
 	freeProviders := map[string]bool{}
 	for _, p := range boot.Providers {
@@ -302,14 +302,16 @@ func TestBootstrapAndConfigRPCs(t *testing.T) {
 			t.Fatalf("offline demo provider still listed: %+v", p)
 		}
 		switch p.ID {
-		case "kilo", "pollinations", "freeai", "flm":
+		case "kilo", "vireonix", "flm":
 			if p.NeedsKey || !p.Configured || len(p.Models) == 0 {
 				t.Fatalf("free provider %s should be ready without a key: %+v", p.ID, p)
 			}
 			freeProviders[p.ID] = true
+		case "pollinations", "freeai":
+			t.Fatalf("weak free provider %s should be removed", p.ID)
 		}
 	}
-	if len(freeProviders) != 4 {
+	if len(freeProviders) != 3 {
 		t.Fatalf("free providers missing: %+v", freeProviders)
 	}
 	if !boot.Current.Draft || boot.Current.Provider != "" || boot.Current.Model != "" {
